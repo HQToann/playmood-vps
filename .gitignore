@@ -1,5 +1,5 @@
 @"
-# --- Python & Pipenv ---
+# Python & Pipenv
 __pycache__/
 *.pyc
 *.pyo
@@ -12,21 +12,21 @@ venv/
 Pipfile
 Pipfile.lock
 
-# --- Environment & Secrets ---
+# Environment & Secrets
 .env
 *.env
 !.env.example
 
-# --- Databases ---
+# Databases
 db.sqlite3
 db_test.sqlite3
 *.sqlite3
 
-# --- Logs & Temp ---
+# Logs & Temp
 *.log
 logs/
 
-# --- VS Code & IDEs ---
+# VS Code & IDEs
 .vscode/
 .idea/
 *.swp
@@ -34,10 +34,10 @@ logs/
 .DS_Store
 Thumbs.db
 
-# --- Node & Frontend ---
+# Node & Frontend
 node_modules/
 
-# --- Django Media & Static ---
+# Django Media & Static
 staticfiles/
 media/
 "@ | Set-Content -Encoding utf8 .gitignore
@@ -53,3 +53,7 @@ venv/
 data/raw/
 .git/
 *.md
+
+# Tài liệu
+BAO_CAO_DO_AN_PLAYMOOD_MICROSERVICES.docx
+generate_report.py
