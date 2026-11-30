@@ -1,0 +1,62 @@
+name: Deploy recommender
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "services/recommender/**"
+      - ".github/workflows/deploy-recommender.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-recommender
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: [self-hosted, vm2]
+    timeout-minutes: 20
+    steps:
+      - name: 1. Checkout mã nguồn (chỉ lấy thư mục recommender)
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            services/recommender
+          sparse-checkout-cone-mode: true
+
+      - name: 2. Kiểm tra Dockerfile recommender
+        id: code
+        run: |
+          if [ -f services/recommender/Dockerfile ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "Chưa có services/recommender/Dockerfile, bỏ qua deploy."
+          fi
+
+      - name: 3. Build Docker Image Recommender
+        if: steps.code.outputs.ready == 'true'
+        run: |
+          echo "==> Đang build image playmood-recommender:latest..."
+          docker build -t playmood-recommender:latest services/recommender/
+
+      - name: 4. Khởi động lại Container Recommender
+        if: steps.code.outputs.ready == 'true'
+        run: |
+          docker rm -f playmood-recommender || true
+          ENV_ARG=""
+          if [ -f /opt/playmood/vm2/.env ]; then
+            ENV_ARG="--env-file /opt/playmood/vm2/.env"
+          fi
+          docker run -d \
+            --name playmood-recommender \
+            --restart unless-stopped \
+            $ENV_ARG \
+            playmood-recommender:latest
+          sleep 5
+          docker ps --filter "name=playmood-recommender" --filter "status=running"
+
+      - name: 5. Dọn image cũ
+        if: always()
+        run: docker image prune -f

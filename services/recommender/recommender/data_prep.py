@@ -203,16 +203,21 @@ def load_from_postgres(apply_limits: bool = False) -> InteractionDataset:
             )
             interaction_rows = cur.fetchall()
 
-            cur.execute(
-                """
-                SELECT s.id::text AS song_id,
-                       s.title,
-                       COALESCE(u.username, 'Unknown Artist') AS artist
-                FROM music_song s
-                LEFT JOIN accounts_user u ON s.artist_id = u.id
-                """
-            )
-            song_rows = cur.fetchall()
+            song_rows = []
+            try:
+                cur.execute(
+                    """
+                    SELECT s.id::text AS song_id,
+                           s.title,
+                           COALESCE(u.username, 'Unknown Artist') AS artist
+                    FROM music_song s
+                    LEFT JOIN accounts_user u ON s.artist_id = u.id
+                    """
+                )
+                song_rows = cur.fetchall()
+            except psycopg2.Error:
+                # Bảng music_song/accounts_user do Django tạo; bỏ qua nếu Web chưa migrate lần đầu
+                conn.rollback()
 
         interactions_df = pd.DataFrame(interaction_rows)
         songs_df = pd.DataFrame(song_rows) if song_rows else None
