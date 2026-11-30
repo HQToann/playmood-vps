@@ -1,0 +1,69 @@
+name: Deploy web
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "services/web/**"
+      - "k3s/web/**"
+      - ".github/workflows/deploy-web.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-web
+  cancel-in-progress: false
+
+env:
+  NS: playmood
+  DEPLOY: playmood-web
+
+jobs:
+  deploy:
+    runs-on: [self-hosted, vm1]
+    timeout-minutes: 30
+    steps:
+      - name: 1. Checkout mã nguồn (chỉ lấy thư mục web)
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            services/web
+            k3s/web
+          sparse-checkout-cone-mode: true
+
+      - name: 2. Kiểm tra Dockerfile
+        id: code
+        run: |
+          if [ -f services/web/Dockerfile ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "Chưa có services/web/Dockerfile, bỏ qua deploy."
+          fi
+
+      - name: 3. Build Docker Image Web
+        if: steps.code.outputs.ready == 'true'
+        run: |
+          echo "==> Đang build image playmood-web:latest..."
+          docker build -t playmood-web:latest services/web/
+
+      - name: 4. Import Image Web vào K3s containerd
+        if: steps.code.outputs.ready == 'true'
+        run: |
+          echo "==> Đang import playmood-web vào K3s containerd..."
+          docker save playmood-web:latest | sudo k3s ctr images import -
+
+      - name: 5. Cập nhật Manifest & Restart Pod Web
+        if: steps.code.outputs.ready == 'true'
+        run: |
+          echo "==> Apply manifest K3s Web..."
+          kubectl apply -f k3s/web/service.yaml
+          kubectl apply -f k3s/web/deployment.yaml
+          echo "==> Restart deployment playmood-web..."
+          kubectl rollout restart deployment $DEPLOY -n $NS
+          kubectl rollout status deployment/$DEPLOY -n $NS --timeout=180s
+
+      - name: 6. Dọn image cũ
+        if: always()
+        run: docker image prune -f
+

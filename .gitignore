@@ -1,5 +1,5 @@
 @"
-# Python & Pipenv
+# --- Python & Pipenv ---
 __pycache__/
 *.pyc
 *.pyo
@@ -25,6 +25,7 @@ db_test.sqlite3
 # Logs & Temp
 *.log
 logs/
+~$*
 
 # VS Code & IDEs
 .vscode/
@@ -40,19 +41,14 @@ node_modules/
 # Django Media & Static
 staticfiles/
 media/
-"@ | Set-Content -Encoding utf8 .gitignore
 
+# --- Recommender Data ---
 services/recommender/data/raw/
-
-__pycache__/
-*.pyc
-*.pyo
-.env
-.venv/
-venv/
 data/raw/
-.git/
-*.md
+
+# --- Documentation ---
+docs/
+!docs/.gitkeep
 
 # Tài liệu
 BAO_CAO_DO_AN_PLAYMOOD_MICROSERVICES.docx

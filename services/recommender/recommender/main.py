@@ -2,7 +2,6 @@ import json
 import logging
 import os
 import signal
-import sys
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
@@ -10,11 +9,16 @@ from confluent_kafka import Consumer, KafkaError, Producer
 
 from .config import (
     KAFKA_BOOTSTRAP_SERVERS,
+    KAFKA_INPUT_TOPICS,
     KAFKA_RECSYS_GROUP_ID,
     KAFKA_TOPIC_RECOMMENDATIONS,
     KAFKA_TOPIC_USER_EVENTS,
+    RECSYS_CACHE_TOP_K,
+    RECSYS_CACHE_TTL,
+    REDIS_URL,
     TOP_K,
 )
+
 # alias để dùng trong class
 KAFKA_GROUP_ID = KAFKA_RECSYS_GROUP_ID
 from .cosine_cf import CosineCFRecommender
@@ -37,14 +41,19 @@ DATA_SOURCE = os.getenv("RECSYS_DATA_SOURCE", "postgres").strip().lower()
 
 
 class RecommenderWorker:
-    """Kafka Worker chạy trên VM2: nhận sự kiện nghe nhạc -> cập nhật DB -> xuất Top K gợi ý."""
+    """Kafka Worker chạy trên VM2: nhận sự kiện nghe nhạc -> cập nhật DB -> cache Redis + xuất gợi ý."""
 
     def __init__(self, data_source: str = DATA_SOURCE) -> None:
         self.data_source = data_source
         self.running = True
         self.dataset: Optional[InteractionDataset] = None
-        # Mặc định tự dùng K_NEIGHBORS=30, use_log=True và fallback Popularity (user_count)
         self.model = CosineCFRecommender()
+        self.input_topics = list(dict.fromkeys([*KAFKA_INPUT_TOPICS, KAFKA_TOPIC_USER_EVENTS]))
+
+        self.redis_client: Optional[Any] = None
+        if REDIS_URL:
+            import redis
+            self.redis_client = redis.from_url(REDIS_URL, decode_responses=True)
 
         self.consumer = Consumer(
             {
@@ -95,18 +104,32 @@ class RecommenderWorker:
                 msg.offset(),
             )
 
+    def _cache_recommendations(self, user_id: str, recs: list[Dict[str, Any]]) -> None:
+        """Ghi danh sách song_id vào Redis (VM3) theo key recsys:for_you:<user_id> cho Web đọc."""
+        if not self.redis_client:
+            return
+        cache_key = f"recsys:for_you:{user_id}"
+        song_ids = [str(item["song_id"]) for item in recs if item.get("song_id")]
+        try:
+            self.redis_client.set(cache_key, json.dumps(song_ids), ex=RECSYS_CACHE_TTL)
+        except Exception as exc:
+            logger.warning("Không thể ghi cache Redis key=%s: %s", cache_key, exc)
+
     def _publish_recommendations(self, user_id: str, trigger_event: str) -> None:
+        cache_k = max(TOP_K, RECSYS_CACHE_TOP_K)
         recs = self.model.recommend(
             user_id=user_id,
-            top_k=TOP_K,
+            top_k=cache_k,
             exclude_listened=True,
         )
+        self._cache_recommendations(user_id, recs)
+
         payload = {
             "user_id": user_id,
             "trigger_event": trigger_event,
             "generated_at": datetime.now(timezone.utc).isoformat(),
             "top_k": TOP_K,
-            "recommendations": recs,
+            "recommendations": recs[:TOP_K],
         }
         self.producer.produce(
             topic=KAFKA_TOPIC_RECOMMENDATIONS,
@@ -116,16 +139,26 @@ class RecommenderWorker:
         )
         self.producer.poll(0)
 
-    def handle_event(self, event: Dict[str, Any]) -> None:
-        """Xử lý một thông điệp JSON từ topic playmood.user_events."""
+    @staticmethod
+    def _resolve_weight(event: Dict[str, Any], topic: Optional[str]) -> int:
+        if "listen_count" in event and event["listen_count"] is not None:
+            return max(1, int(event["listen_count"]))
+        if topic == "playmood.song.liked":
+            return 3
+        if topic == "playmood.song.rated":
+            return max(1, int(event.get("score", 1)))
+        return 1
+
+    def handle_event(self, event: Dict[str, Any], topic: Optional[str] = None) -> None:
+        """Xử lý thông điệp JSON từ Web (playmood.song.*) hoặc playmood.user_events."""
         user_id = str(event.get("user_id", "")).strip()
         if not user_id:
             logger.warning("Bỏ qua sự kiện thiếu user_id: %s", event)
             return
 
-        event_type = str(event.get("event_type", "song_played")).strip().lower()
+        event_type = str(event.get("event_type") or topic or "song_played").strip().lower()
         song_id = str(event.get("song_id", "")).strip()
-        listen_count = int(event.get("listen_count", 1))
+        listen_count = self._resolve_weight(event, topic)
 
         if event_type != "request_recommendations" and song_id:
             if self.data_source == "postgres":
@@ -141,7 +174,6 @@ class RecommenderWorker:
                     listen_count,
                     new_total,
                 )
-                # Nạp lại ma trận và tính lại tương đồng (rất nhanh ở quy mô vài trăm bài/user)
                 self._load_and_fit()
             else:
                 logger.info(
@@ -159,10 +191,10 @@ class RecommenderWorker:
 
     def run(self) -> None:
         self._load_and_fit()
-        self.consumer.subscribe([KAFKA_TOPIC_USER_EVENTS])
+        self.consumer.subscribe(self.input_topics)
         logger.info(
-            "Recommender Worker đang lắng nghe topic '%s' tại %s...",
-            KAFKA_TOPIC_USER_EVENTS,
+            "Recommender Worker đang lắng nghe topics %s tại %s...",
+            self.input_topics,
             KAFKA_BOOTSTRAP_SERVERS,
         )
 
@@ -187,7 +219,7 @@ class RecommenderWorker:
                     continue
 
                 try:
-                    self.handle_event(event)
+                    self.handle_event(event, topic=msg.topic())
                     self.producer.flush(timeout=5.0)
                     self.consumer.commit(message=msg, asynchronous=False)
                 except Exception as exc:

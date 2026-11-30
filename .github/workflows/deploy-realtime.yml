@@ -1,0 +1,69 @@
+name: Deploy realtime
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "services/realtime/**"
+      - "k3s/realtime/**"
+      - ".github/workflows/deploy-realtime.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-realtime
+  cancel-in-progress: false
+
+env:
+  NS: playmood
+  DEPLOY: playmood-realtime
+
+jobs:
+  deploy:
+    runs-on: [self-hosted, vm1]
+    timeout-minutes: 30
+    steps:
+      - name: 1. Checkout mã nguồn (chỉ lấy thư mục realtime)
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            services/realtime
+            k3s/realtime
+          sparse-checkout-cone-mode: true
+
+      - name: 2. Kiểm tra Dockerfile
+        id: code
+        run: |
+          if [ -f services/realtime/Dockerfile ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "Chưa có services/realtime/Dockerfile, bỏ qua deploy."
+          fi
+
+      - name: 3. Build Docker Image Realtime
+        if: steps.code.outputs.ready == 'true'
+        run: |
+          echo "==> Đang build image playmood-realtime:latest..."
+          docker build -t playmood-realtime:latest services/realtime/
+
+      - name: 4. Import Image Realtime vào K3s containerd
+        if: steps.code.outputs.ready == 'true'
+        run: |
+          echo "==> Đang import playmood-realtime vào K3s containerd..."
+          docker save playmood-realtime:latest | sudo k3s ctr images import -
+
+      - name: 5. Cập nhật Manifest & Restart Pod Realtime
+        if: steps.code.outputs.ready == 'true'
+        run: |
+          echo "==> Apply manifest K3s Realtime..."
+          kubectl apply -f k3s/realtime/service.yaml
+          kubectl apply -f k3s/realtime/deployment.yaml
+          echo "==> Restart deployment playmood-realtime..."
+          kubectl rollout restart deployment $DEPLOY -n $NS
+          kubectl rollout status deployment/$DEPLOY -n $NS --timeout=120s
+
+      - name: 6. Dọn image cũ
+        if: always()
+        run: docker image prune -f
+
