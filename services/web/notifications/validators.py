@@ -1,4 +1,4 @@
-
+# notifications/validators.py - Kiểm tra query params (page, page_size, unread_only) khi lấy danh sách thông báo
 #validate query params khi list thông báo: page, page_size, unread_only
 def validate_list_notifications_params(params: dict) -> dict:
     try:

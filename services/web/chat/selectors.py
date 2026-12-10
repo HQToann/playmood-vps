@@ -1,6 +1,6 @@
+# chat/selectors.py - Tầng đọc dữ liệu danh sách cuộc trò chuyện và lịch sử tin nhắn có phân trang
 import math
-from django.db.models import Prefetch
-from .models import Conversation, Message
+from .models import Conversation
 from .exceptions import ConversationNotFoundError
 
 def list_user_conversations(user) -> list:

@@ -1,4 +1,5 @@
-# realtime_service/auth_db.py
+# realtime_service/auth_db.py - Tạo connection pool asyncpg tới PostgreSQL và giải mã cookie sessionid của Django để xác thực WebSocket
+
 import asyncpg
 import base64
 import json

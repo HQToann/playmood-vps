@@ -1,4 +1,4 @@
-
+// static/js/favorites.js - Logic tải và quản lý danh sách bài hát yêu thích trong Thư viện
 window.toggleSelectAll = function(checkbox) {
     const checkboxes = document.querySelectorAll('.song-checkbox');
     checkboxes.forEach(cb => cb.checked = checkbox.checked);

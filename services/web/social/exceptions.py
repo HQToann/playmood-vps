@@ -1,3 +1,4 @@
+# social/exceptions.py - Custom exceptions cho nghiệp vụ theo dõi và tâm trạng (CannotFollowSelf, FollowTargetNotFound, BlockedFollowError, MoodNotFound)
 from accounts.exceptions import AppException
 
 

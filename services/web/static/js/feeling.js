@@ -1,3 +1,4 @@
+// static/js/feeling.js - Logic chọn cảm xúc/hoạt động đính kèm khi tạo bài viết
 // === FEELING / ACTIVITY FEATURE ===
 // Data: danh sách cảm xúc giống Facebook
 var FEELINGS_DATA = [

@@ -1,3 +1,4 @@
+# artists/models.py - Model ArtistProfile (quan hệ 1-1 với User) và signal hạ role khi xóa hồ sơ
 """
 - ArtistProfile: Hồ sơ nghệ sĩ mở rộng (stage_name, bio, cover_image riêng)
     + ArtistProfile là 1-1 với accounts.User (chỉ user cod role='artist' mới có profile)

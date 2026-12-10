@@ -1,3 +1,4 @@
+# accounts/auth_urls.py - Định tuyến API xác thực (/api/v1/auth/: CSRF, đăng ký, đăng nhập, đổi/đặt lại mật khẩu)
 #namespace URL dành riêng cho các endpoint liên quan đến authentication
 #/api/v1/auth
 

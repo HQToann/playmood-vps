@@ -1,30 +1,29 @@
+# music_platform/recsys_cache_sync.py - Đọc danh sách bài hát gợi ý (recsys:for_you:<user_id>) từ Redis do VM2 ghi
 import json
 import logging
 from django.conf import settings
 from django.core.cache import cache
 
-# Import các topic và producer từ realtime_bus
-from music_platform.realtime_bus import (
-    publish_event,
-    TOPIC_SONG_PUBLISHED,
-    TOPIC_SONG_PLAYED,
-    TOPIC_SONG_LIKED,
-    TOPIC_SONG_RATED,
-)
-
 logger = logging.getLogger(__name__)
 _redis_client = None
+_redis_url_cached = None
 
 
 def _get_redis_client():
     """Tạo Redis client đọc trực tiếp JSON thuần do VM2 (Recommender) ghi."""
-    global _redis_client
+    global _redis_client, _redis_url_cached
     redis_url = getattr(settings, "REDIS_URL", None)
     if not redis_url:
         return None
-    if _redis_client is None:
+    if _redis_client is None or _redis_url_cached != redis_url:
         import redis
-        _redis_client = redis.from_url(redis_url, decode_responses=True)
+        _redis_client = redis.from_url(
+            redis_url,
+            decode_responses=True,
+            socket_timeout=0.5,
+            socket_connect_timeout=0.5,
+        )
+        _redis_url_cached = redis_url
     return _redis_client
 
 

@@ -1,3 +1,4 @@
+# notifications/exceptions.py - Custom exceptions cho module thông báo (NotificationNotFound)
 from accounts.exceptions import AppException
 
 

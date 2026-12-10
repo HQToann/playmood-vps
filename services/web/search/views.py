@@ -1,9 +1,8 @@
+# search/views.py - Tầng HTTP xử lý API tìm kiếm tổng hợp và theo từng loại (bài hát, nghệ sĩ, playlist, người dùng)
 import logging
 
 from django.http import JsonResponse
 from django.views import View
-
-from accounts.exceptions import ValidationError
 
 from search.validators import (
     validate_search_params, validate_search_songs_params, validate_search_all_params,
@@ -13,17 +12,7 @@ from search.selectors import search_songs, search_artists, search_playlists, sea
 logger = logging.getLogger(__name__)
 
 
-def handle_exception(e: Exception) -> JsonResponse:
-    if isinstance(e, ValidationError):
-        return JsonResponse(
-            {'success': False, 'error': {'code': 'VALIDATION_ERROR', 'message': e.message, 'fields': e.fields}},
-            status=400,
-        )
-    logger.exception('Unhandled exception in search views: %s', e)
-    return JsonResponse(
-        {'success': False, 'error': {'code': 'SERVER_ERROR', 'message': 'Lỗi server'}},
-        status=500,
-    )
+from utils.exceptions import handle_exception
 
 
 class SearchAllView(View):

@@ -1,3 +1,4 @@
+# social/views.py - Tầng HTTP xử lý API theo dõi, yêu cầu follow, mood, chủ đề mood và feed hoạt động
 """
 social/views.py
 """
@@ -11,9 +12,8 @@ from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_protect
 
 from accounts.decorators import require_auth
-from accounts.exceptions import ValidationError, PermissionDenied, NotFound, AlreadyExists
 
-from social.exceptions import CannotFollowSelf, FollowTargetNotFound, BlockedFollowError, MoodNotFound
+from social.exceptions import MoodNotFound
 from social.validators import validate_set_mood, validate_list_feed_params, validate_list_follow_params
 from social.selectors import (
     is_following, get_follow_counts, list_followers, list_following,
@@ -65,80 +65,7 @@ def parse_json_body(request) -> dict:
     except (json.JSONDecodeError, ValueError):
         return {}
     
-def handle_exception(e: Exception) -> JsonResponse:
-    """Map exception nghiệp vụ sang HTTP response chuẩn. Dùng chung cho mọi view"""
-    if isinstance(e, ValidationError):
-        return JsonResponse(
-            {
-                'success': False,
-                'error': {
-                    'code': 'VALIDATION_ERROR',
-                    'message': e.message,
-                    'fields': e.fields,
-                }
-            },
-            status=400,
-        )
-    
-    if isinstance(e, CannotFollowSelf):
-        return JsonResponse(
-            {
-                'success': False,
-                'error': {
-                    'code': e.error_code,
-                    'message': e.message
-                }
-            },
-            status=400,
-        )
-    
-    if isinstance(e, (BlockedFollowError, PermissionDenied)):
-        return JsonResponse(
-            {
-                'success': False,
-                'error': {
-                    'code': e.error_code,
-                    'message': e.message,
-                }
-            },
-            status=403,
-        )
-    
-    if isinstance(e, (FollowTargetNotFound, MoodNotFound, NotFound)):
-        return JsonResponse(
-            {
-                'success': False,
-                'error': {
-                    'code': 'NOT_FOUND',
-                    'message': e.message
-                }
-            },
-            status=404,
-        )
-    
-    if isinstance(e, AlreadyExists):
-        return JsonResponse(
-            {
-                'success': False,
-                'error': {
-                    'code': 'ALREADY_EXISTS',
-                    'message': e.message,
-                }
-            },
-            status=409,
-        )
-    
-    logger.exception('Unhandle exception in social views: %s', e)
-    return JsonResponse(
-        {
-            'success': False,
-            'error': {
-                'code': 'SERVER_ERROR',
-                'message': 'Lỗi server'
-            }
-        },
-        status=500,
-    )
+from utils.exceptions import handle_exception
 
 # Follow View
 class FollowToggleView(View):

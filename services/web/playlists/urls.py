@@ -1,3 +1,4 @@
+# playlists/urls.py - Định tuyến REST API cho module playlist (/api/v1/playlists/)
 """
 playlists/urls.py
 

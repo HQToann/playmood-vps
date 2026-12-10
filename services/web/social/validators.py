@@ -1,3 +1,4 @@
+# social/validators.py - Kiểm tra dữ liệu đầu vào cho tâm trạng (mood) và tham số phân trang feed/follow
 #mỗi text public phải qua sanitize_text()
 
 import uuid

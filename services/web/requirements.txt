@@ -1,25 +1,27 @@
+# services/web/requirements.txt - Danh sách thư viện Python cho ứng dụng web Django (Gunicorn, WhiteNoise, Redis, Kafka, Cloudinary)
+
 # 1. Database (Kết nối Máy 3: 192.168.1.30:5432/playmood_db)
 psycopg2-binary==2.9.9 # Driver kết nối PostgreSQL dành cho Python.
 
 # 2. Core Django HTTP/REST Server (Chạy 2 Pod trên K3s Máy 1)
-Django>=5.0,<5.2 # Framework web
-gunicorn==22.0.0 # WSGI server để chạy Django trong Production
-whitenoise==6.7.0 # Serve các file tĩnh (CSS, JS, Images) 
+Django>=5.2.20,<5.3 # Framework web (Django 5.2 LTS)
+gunicorn>=27.0.0,<28.0 # WSGI server để chạy Django trong Production
+whitenoise>=6.8.2,<7.0 # Serve các file tĩnh (CSS, JS, Images) 
 python-decouple==3.8 # Đọc cấu hình từ file .env
-django-cors-headers==4.4.0 # Xử lý Cross-Origin Resource Sharing (CORS)
+django-cors-headers>=4.4.0,<5.0 # Xử lý Cross-Origin Resource Sharing (CORS)
 
 # 3. Cloudinary — lưu trữ audio, ảnh bìa, avatar
-cloudinary==1.40.0 # API xử lý và lưu trữ file media trên Cloudinary
+cloudinary>=1.40.0,<2.0 # API xử lý và lưu trữ file media trên Cloudinary
 django-cloudinary-storage==0.3.0 # Tích hợp Cloudinary vào Django Storage System
 
 # 4. Bảo mật & Xử lý file
-bleach==6.1.0 # Thư viện làm sạch XSS
+nh3>=0.3.8,<1.0 # Thư viện làm sạch XSS thay thế bleach (Rust ammonia)
 django-ratelimit==4.1.0 # Giới hạn số lần request/thời gian
 factory-boy==3.3.0 # Tạo dữ liệu test
-Pillow==10.4.0 # Xử lý ảnh
+Pillow>=13.0.0,<14.0 # Xử lý ảnh (vá các lỗ hổng bảo mật nhánh <13)
 mutagen==1.47.0 # Đọc metadata từ file audio
-django-anymail==11.1 # Gửi email
-resend==2.4.0 # Gửi email qua Resend API
+django-anymail>=15.3,<16.0 # Gửi email (tương thích Django 5.2)
+resend>=2.4.0,<3.0 # Gửi email qua Resend API
 
 # 5. Redis Client (Kết nối Máy 3: 192.168.1.30:6379/0 cho Cache & Pub/Sub sang Pod Notification)
 redis==5.0.8 # Redis client cho Python

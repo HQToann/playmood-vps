@@ -1,3 +1,4 @@
+# accounts/models.py - Các model User (UUID, role, privacy), ArtistVerification, BlockList và PasswordResetToken
 """
 accounts/models.py
 
@@ -9,12 +10,12 @@ Models cho app accounts:
 Tất cả PK là UUIDField theo quy ước chung của hệ thống (§12.1).
 """
 
+import hashlib
 import uuid
 import secrets
 from django.db import models
 from django.contrib.auth.models import AbstractUser
 from django.utils import timezone
-from django.utils.translation import gettext_lazy as _
 from music_platform.utils import optimize_cloudinary_url
 from datetime import timedelta
 
@@ -379,14 +380,21 @@ class PasswordResetToken(models.Model):
     def __str__(self):
         return f'ResetToken({self.user.email})'
 
+    @staticmethod
+    def hash_token(raw_token: str) -> str:
+        """Băm SHA-256 token đặt lại mật khẩu trước khi lưu/tra cứu trong DB."""
+        return hashlib.sha256(raw_token.encode('utf-8')).hexdigest()
+
     @classmethod
     def generate_for(cls, user: 'User') -> 'PasswordResetToken':
-        """Tạo (hoặc thay thế) token cho user."""
+        """Tạo (hoặc thay thế) token cho user; lưu bản băm SHA-256 trong DB và giữ raw_token trên object."""
         cls.objects.filter(user=user).delete()
-        token_str = secrets.token_hex(32)  # 64 ký tự hex
-        return cls.objects.create(user=user, token=token_str)
+        raw_token = secrets.token_hex(32)  # 64 ký tự hex gửi qua email
+        token_obj = cls.objects.create(user=user, token=cls.hash_token(raw_token))
+        token_obj.raw_token = raw_token
+        return token_obj
 
     def is_expired(self) -> bool:
         """Kiểm tra token đã hết hạn chưa."""
         expiry = self.created_at + timedelta(hours=self.EXPIRE_HOURS)
-        return timezone.now() > expiry
+        return timezone.now() > expiry

@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# =============================================================
 # setup-vm2.sh - Dựng VM2: Docker cho Recommender
 # Chạy: sudo ./setup-vm2.sh
-# =============================================================
+
 set -euo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

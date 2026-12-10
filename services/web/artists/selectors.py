@@ -1,3 +1,4 @@
+# artists/selectors.py - Tầng đọc dữ liệu nghệ sĩ, danh sách nghệ sĩ, thống kê real-time và top bài hát
 """
 - get_artist_stats() tính thống kê tổng hợp từ nhiều bảng của app music (Song, Like
 Rating, Comment, ListenHistory)
@@ -9,7 +10,6 @@ import math
 from django.db.models import Count, Avg, Sum, Q
 from artists.models import ArtistProfile
 from artists.exceptions import ArtistProfileNotFound
-from accounts.models import User
 from accounts.selectors import is_blocked
 from music.models import (
     Song,

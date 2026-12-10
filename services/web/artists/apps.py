@@ -1,3 +1,4 @@
+# artists/apps.py - Khai báo cấu hình ứng dụng Django cho app artists
 from django.apps import AppConfig
 
 

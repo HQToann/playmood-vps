@@ -1,3 +1,4 @@
+# middlewares/logging_middleware.py - Ghi log phương thức, đường dẫn, status code và thời gian xử lý API /api/
 import time
 import logging
 

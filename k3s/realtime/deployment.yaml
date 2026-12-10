@@ -1,10 +1,12 @@
+# k3s/realtime/deployment.yaml - Deployment Pod playmood-realtime trên K3s (2 replicas HA, cổng 8001, securityContext, probes và giới hạn tài nguyên)
+
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: playmood-realtime
   namespace: playmood
 spec:
-  replicas: 1
+  replicas: 2
   selector:
     matchLabels:
       app: playmood-realtime
@@ -13,15 +15,40 @@ spec:
       labels:
         app: playmood-realtime
     spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 1001
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: realtime
           image: playmood-realtime:latest
           imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
           ports:
             - containerPort: 8001
           envFrom:
             - secretRef:
                 name: playmood-env
+          volumeMounts:
+            - name: tmp-dir
+              mountPath: /tmp
+          # Startup: Chờ pool PostgreSQL, Redis listener và Kafka consumer khởi động (tối đa 60s)
+          startupProbe:
+            httpGet:
+              path: /health/?type=liveness
+              port: 8001
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 12
           livenessProbe:
             httpGet:
               path: /health/?type=liveness
@@ -39,4 +66,9 @@ spec:
               cpu: 50m
               memory: 64Mi
             limits:
+              cpu: 300m
               memory: 256Mi
+      volumes:
+        - name: tmp-dir
+          emptyDir:
+            sizeLimit: 64Mi

@@ -1,4 +1,5 @@
 #!/bin/sh
+# services/web/entrypoint.sh - Chờ PostgreSQL sẵn sàng, chạy migration đồng bộ với advisory lock và khởi động server
 set -e
 
 echo "==> [PlayMood] Kiểm tra kết nối tới Database ($DB_HOST:$DB_PORT)..."

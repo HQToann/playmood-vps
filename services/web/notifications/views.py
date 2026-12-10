@@ -1,5 +1,4 @@
-
-import json
+# notifications/views.py - Tầng HTTP xử lý API danh sách thông báo, đếm chưa đọc, đánh dấu đã đọc và xóa
 import logging
 
 from django.http import JsonResponse
@@ -8,13 +7,6 @@ from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_protect
 
 from accounts.decorators import require_auth
-from accounts.exceptions import (
-    ValidationError,
-    PermissionDenied,
-    NotFound,
-)
-
-from notifications.exceptions import NotificationNotFound
 from notifications.validators import validate_list_notifications_params
 from notifications.selectors import (
     list_notifications,
@@ -30,51 +22,7 @@ from notifications.services import (
 logger = logging.getLogger(__name__)
 
 
-def handle_exception(e: Exception) -> JsonResponse:
-    if isinstance(e, ValidationError):
-        return JsonResponse(
-            {
-                'success': False,
-                'error': {
-                    'code': 'VALIDATION_ERROR',
-                    'message': e.message,
-                }
-            }, status=400
-        )
-    
-    if isinstance(e, PermissionDenied):
-        return JsonResponse(
-            {
-                'success': False,
-                'error': {
-                    'code': e.error_code,
-                    'message': e.message,
-                },
-            }, status=403
-            
-        )
-    
-    if isinstance(e, (NotificationNotFound, NotFound)):
-        return JsonResponse(
-            {
-                'success': False,
-                'error': {
-                    'code': 'NOT_FOUND',
-                    'message': e.message,
-                },
-            }, status=404
-        )
-    
-    logger.exception('Unhandled exception in notification view: %s', e)
-    return JsonResponse(
-        {
-            'success': False,
-            'error': {
-                'code': 'SERVER_ERROR',
-                'message': 'Lỗi server',
-            },
-        }, status=500
-    )
+from utils.exceptions import handle_exception
 
 
 #GET /api/v1/notifications/ danh sách thông báo của tôi

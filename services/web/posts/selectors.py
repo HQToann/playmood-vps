@@ -1,8 +1,8 @@
-from django.db.models import Count, Prefetch
+# posts/selectors.py - Tầng đọc dữ liệu bảng tin news feed và danh sách bài viết của người dùng
 from django.db import models
 from accounts.models import User
 from social.models import Follow
-from .models import Post, PostMedia, PostReaction, Comment
+from .models import Post
 
 def get_news_feed_queryset(user: User):
     """

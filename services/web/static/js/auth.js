@@ -1,3 +1,4 @@
+// static/js/auth.js - Logic đăng nhập, đăng ký và gửi yêu cầu quên mật khẩu
 // ===== QUÊN MẬT KHẨU =====
 function openForgotPassword() {
     const overlay = document.getElementById('forgotPasswordOverlay');

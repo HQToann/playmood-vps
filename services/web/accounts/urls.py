@@ -1,3 +1,4 @@
+# accounts/urls.py - Định tuyến API quản lý tài khoản (/api/v1/accounts/)
 #namespace URL dành riêng cho endpoint quản lý tài khoảng
 #/api/v1/accounts/
 

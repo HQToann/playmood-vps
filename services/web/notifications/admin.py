@@ -1,3 +1,4 @@
+# notifications/admin.py - Đăng ký giao diện quản trị Django Admin cho Notification
 from django.contrib import admin
 from django.contrib.admin import ModelAdmin
 from notifications.models import Notification

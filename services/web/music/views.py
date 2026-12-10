@@ -1,3 +1,4 @@
+# music/views.py - Tầng HTTP xử lý các endpoint bài hát, album, thể loại, phát nhạc, tương tác và kiểm duyệt
 """
 music/views.py
 
@@ -18,26 +19,8 @@ from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_protect
 
 from accounts.decorators import require_auth, require_artist, require_admin
-from accounts.exceptions import (
-    ValidationError,
-    PermissionDenied,
-    NotFound,
-    AlreadyExists,
-    AppException,
-)
-from music.exceptions import (
-    SongNotFound,
-    GenreNotFound,
-    CommentNotFound,
-    NotSongOwner,
-    NotCommentOwner,
-    DownloadNotAllowed,
-    BlockedByArtist,
-    GenreHasSongs,
-    SongAlreadyPublished,
-    InvalidParentComment,
-    ReportNotFound,
-)
+from utils.ratelimit_helpers import safe_ratelimit
+from music.exceptions import DownloadNotAllowed
 from music.validators import (
     validate_genre,
     validate_song_create,
@@ -84,75 +67,7 @@ def parse_json_body(request) -> dict:
     except (json.JSONDecodeError, ValueError):
         return {}
     
-def handle_exception(e: Exception) -> JsonResponse:
-    """Map exception nghiệp vụ sang HTTP response chuẩn."""
-    if isinstance(e, ValidationError):
-        return JsonResponse(
-            {
-                'success': False,
-                'error': {
-                    'code': 'VALIDATION_ERROR',
-                    'message': e.message,
-                    'fields': e.fields,
-                }
-            },
-            status=400,
-        )
-    if isinstance(e, (GenreHasSongs, SongAlreadyPublished, InvalidParentComment)):
-        return JsonResponse(
-            {
-                'success': False,
-                'error': {
-                    'code': e.error_code,
-                    'message': e.message,
-                }
-            },
-            status=400,
-        )
-    if isinstance(e, (NotSongOwner, NotCommentOwner, PermissionDenied, DownloadNotAllowed, BlockedByArtist)):
-        return JsonResponse(
-            {
-                'success': False,
-                'error': {
-                    'code': e.error_code,
-                    'message': e.message,
-                }
-            },
-            status=403,
-        )
-    if isinstance(e, (SongNotFound, GenreNotFound, CommentNotFound, ReportNotFound, NotFound)):
-        return JsonResponse(
-            {
-                'success': False,
-                'error': {
-                    'code': 'NOT_FOUND',
-                    'message': e.message,
-                }
-            },
-            status=404,
-        )
-    if isinstance(e, AlreadyExists):
-        return JsonResponse(
-            {
-                'success': False,
-                'error': {
-                    'code': 'ALREADY_EXISTS',
-                    'message': e.message,
-                }
-            },
-            status=409,
-        )
-    logger.exception('Unhandled exception in music views: %s', e)
-    return JsonResponse(
-        {
-            'success': False,
-            'error': {
-                'code': 'SERVER_ERROR',
-                'message': 'Lỗi Server'
-            }
-        },
-        status=500,
-    )
+from utils.exceptions import handle_exception
 
 # Genre Views
 class GenreListView(View):
@@ -399,7 +314,10 @@ class SongHideView(View):
         
 class SongPlayView(View):
     """POST /api/v1/music/songs/<id>/play/ - Yêu cầu đăng nhập."""
-    @method_decorator(require_auth)
+    @method_decorator([
+        require_auth,
+        safe_ratelimit(group='song_play', key='user_or_ip', rate='30/m', method='POST', block=True),
+    ])
     def post(self, request, song_id):
         try:
             song = get_song_detail(song_id, viewer=request.user)
@@ -811,7 +729,6 @@ class AlbumDetailView(View):
 
     def get(self, request, album_id):
         from music.selectors import get_album_by_id
-        from music.exceptions import AlbumNotFound
         try:
             album = get_album_by_id(album_id)
             # Chỉ owner mới xem được draft

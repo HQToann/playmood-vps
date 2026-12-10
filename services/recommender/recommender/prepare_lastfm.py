@@ -1,3 +1,4 @@
+# recommender/prepare_lastfm.py - Chuyển đổi dữ liệu thô Last.fm-1K (.tsv) thành interactions.csv và songs.csv chuẩn
 import argparse
 from collections import Counter
 from pathlib import Path

@@ -1,3 +1,4 @@
+# social/tests.py - Unit tests cho models, validators và selectors của app social
 """
 social/tests.py
 ==================
@@ -468,6 +469,23 @@ class ToggleFollowServiceTest(TestCase):
         toggle_follow(self.alice, self.bob.id)
         result = toggle_follow(make_user('svccharlie', 'svccharlie@test.com'), self.bob.id)
         self.assertEqual(result['followers_count'], 2)
+
+    def test_follow_artist_sends_single_notification_without_duplicate_kafka_push(self):
+        from notifications.models import Notification
+
+        self.bob.role = 'artist'
+        self.bob.save(update_fields=['role'])
+
+        with patch('social.services.publish_event') as mock_kafka, \
+             patch('music_platform.realtime_bus.publish_room') as mock_redis_room, \
+             self.captureOnCommitCallbacks(execute=True):
+            result = toggle_follow(self.alice, self.bob.id)
+
+        self.assertEqual(result['action'], 'followed')
+        self.assertEqual(Notification.objects.filter(recipient=self.bob, sender=self.alice).count(), 1)
+        # Chỉ đẩy 1 thông báo qua Redis on_commit, không bắn thêm TOPIC_USER_FOLLOWED qua Kafka
+        mock_redis_room.assert_called_once()
+        mock_kafka.assert_not_called()
 
 
 class SetMoodServiceTest(TestCase):

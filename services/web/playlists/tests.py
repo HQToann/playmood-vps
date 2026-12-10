@@ -1,3 +1,4 @@
+# playlists/tests.py - Unit tests cho models và validators của app playlists
 """
 playlists/tests.py
 =====================

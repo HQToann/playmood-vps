@@ -1,3 +1,4 @@
+# notifications/urls.py - Định tuyến REST API thông báo (/api/v1/notifications/)
 from django.urls import path
 from notifications.views import (
     NotificationListView,

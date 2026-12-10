@@ -1,3 +1,4 @@
+// static/js/albums.js - Logic tải, tạo và quản lý danh sách album ở trang Thư viện
 /**
  * static/js/albums.js
  *

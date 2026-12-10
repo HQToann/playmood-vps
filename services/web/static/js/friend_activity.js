@@ -1,16 +1,16 @@
-// static/js/friend_activity.js
+// static/js/friend_activity.js - Logic tải và hiển thị hoạt động nghe nhạc của bạn bè ở sidebar phải
 
 document.addEventListener('DOMContentLoaded', () => {
     if (!window.CURRENT_USER_ID) return;
 
-    // ─── DOM Elements ──────────────────────────────────────────────────────
+    // DOM Elements
     const activityContainers = document.querySelectorAll('#friendsActivityContainer, #mobileFriendsActivityContainer');
     const searchInputs = document.querySelectorAll('#friendSearchInput, #mobileFriendSearchInput');
     const onlineCountElements = document.querySelectorAll('#onlineFriendsCount, #mobileOnlineFriendsCount');
 
     let allFriends = [];
 
-    // ─── Load Friend Activity ───────────────────────────────────────────────
+    // Load Friend Activity
     async function loadFriendActivity(keyword = '') {
         try {
             const [followingRes, feedRes] = await Promise.all([
@@ -34,16 +34,17 @@ document.addEventListener('DOMContentLoaded', () => {
 
             const now = new Date();
             const THIRTY_MINUTES = 30 * 60 * 1000;
+            const hasRealtimePresence = Boolean(window.__pmPresenceReady && window.__pmOnlineUserIds instanceof Set);
 
             const friendsData = followingData.data.items.map(friend => {
                 const activity = latestActivities[friend.id];
-                let isOnline = false;
+                let isOnline = hasRealtimePresence ? window.__pmOnlineUserIds.has(String(friend.id)) : false;
                 let activityText = '';
                 let timeText = 'Không hoạt động';
 
                 if (activity) {
                     const diff = now - new Date(activity.created_at);
-                    if (diff < THIRTY_MINUTES) isOnline = true;
+                    if (!hasRealtimePresence && diff < THIRTY_MINUTES) isOnline = true;
 
                     const diffMins = Math.floor(diff / 60000);
                     const diffHours = Math.floor(diffMins / 60);
@@ -148,6 +149,47 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
+    function applyRealtimePresence(onlineSet) {
+        if (!Array.isArray(allFriends) || allFriends.length === 0) return;
+        allFriends.forEach(friend => {
+            friend.isOnline = onlineSet.has(String(friend.id));
+        });
+        allFriends.sort((a, b) => {
+            if (a.isOnline !== b.isOnline) return b.isOnline - a.isOnline;
+            return b.lastActiveDate - a.lastActiveDate;
+        });
+
+        let activeKeyword = '';
+        searchInputs.forEach(input => {
+            if (input && input.value.trim()) activeKeyword = input.value.trim().toLowerCase();
+        });
+        if (activeKeyword) {
+            const filtered = allFriends.filter(f => (f.name || '').toLowerCase().includes(activeKeyword));
+            renderFriends(filtered, true);
+        } else {
+            renderFriends(allFriends, false);
+        }
+    }
+
+    if (window.__pmFriendPresenceSnapshotHandler) {
+        window.removeEventListener('playmood:presence_snapshot', window.__pmFriendPresenceSnapshotHandler);
+    }
+    window.__pmFriendPresenceSnapshotHandler = (e) => {
+        const ids = Array.isArray(e.detail?.onlineUserIds) ? e.detail.onlineUserIds.map(String) : [];
+        applyRealtimePresence(new Set(ids));
+    };
+    window.addEventListener('playmood:presence_snapshot', window.__pmFriendPresenceSnapshotHandler);
+
+    if (window.__pmFriendPresenceUpdateHandler) {
+        window.removeEventListener('playmood:presence_update', window.__pmFriendPresenceUpdateHandler);
+    }
+    window.__pmFriendPresenceUpdateHandler = () => {
+        if (window.__pmOnlineUserIds instanceof Set) {
+            applyRealtimePresence(window.__pmOnlineUserIds);
+        }
+    };
+    window.addEventListener('playmood:presence_update', window.__pmFriendPresenceUpdateHandler);
+
     // ─── API Friend Search ────────────────────────────────────────────────
     searchInputs.forEach(input => {
         if (!input) return;
@@ -170,7 +212,7 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     });
 
-    // ─── Load My Mood Badge ─────────────────────────────────────────────────
+    // Load My Mood Badge
     async function loadMyMoodBadge() {
         window._moodBadgeLoaded = true; // Đánh dấu đã xử lý để tránh duplicate
         const myMoodTag = document.getElementById('myMoodBadge');
@@ -238,10 +280,7 @@ document.addEventListener('DOMContentLoaded', () => {
     loadMyMoodBadge();
     setInterval(loadFriendActivity, 60000);
 
-
-    // ═══════════════════════════════════════════════════════════════════════
     // ADD FRIEND MODAL (Tìm kiếm & Follow)
-    // ═══════════════════════════════════════════════════════════════════════
     const globalSearchInput = document.getElementById('globalUserSearchInput');
     const globalSearchResults = document.getElementById('globalUserSearchResults');
     let searchTimeout = null;
@@ -376,9 +415,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
 
-    // ═══════════════════════════════════════════════════════════════════════
     // RECEIVED REQUESTS MODAL (Yêu cầu nhận được)
-    // ═══════════════════════════════════════════════════════════════════════
     // Event listener delegated to document
 
     async function loadReceivedRequests() {
@@ -426,9 +463,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
 
-    // ═══════════════════════════════════════════════════════════════════════
     // SENT REQUESTS MODAL (Yêu cầu đã gửi)
-    // ═══════════════════════════════════════════════════════════════════════
     // Event listener delegated to document
 
     async function loadSentRequests() {
@@ -470,9 +505,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
 
-    // ═══════════════════════════════════════════════════════════════════════
     // FRIENDS LIST MODAL (Danh sách bạn bè)
-    // ═══════════════════════════════════════════════════════════════════════
     // Event listener delegated to document
 
     async function loadFriendsList() {
@@ -541,9 +574,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
 
-    // ═══════════════════════════════════════════════════════════════════════
     // SHARED HELPERS
-    // ═══════════════════════════════════════════════════════════════════════
     async function handleRequestAction(reqId, action, itemId, container, btn) {
         const item = document.getElementById(itemId);
         const origHtml = btn.innerHTML;

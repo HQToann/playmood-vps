@@ -1,3 +1,4 @@
+# utils/base_models.py - Abstract model TimeStampedModel cung cấp khóa chính UUID và timestamps
 import uuid
 from django.db import models
 

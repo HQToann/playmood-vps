@@ -1,0 +1,11 @@
+# k3s/web/pdb.yaml - PodDisruptionBudget bảo vệ playmood-web luôn còn tối thiểu 1 Pod khi bảo trì/drain node
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: playmood-web-pdb
+  namespace: playmood
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: playmood-web

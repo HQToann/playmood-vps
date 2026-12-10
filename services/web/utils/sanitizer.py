@@ -1,5 +1,7 @@
+# utils/sanitizer.py - Hàm sanitize_text (chống XSS bằng regex + nh3) và sanitize_url
+
 import re
-import bleach
+import nh3
 
 # Regex tìm và xoá các cặp thẻ HTML nguy hiểm kèm theo toàn bộ nội dung bên trong
 _DANGEROUS_TAGS_RE = re.compile(
@@ -22,7 +24,7 @@ def sanitize_text(value: str) -> str:
     1. Kiểm tra nếu gt trị rỗng/None thì trả về chuỗi rỗng
     2. Dùng regex loại bỏ khối thẻ nguy hiểm và mã thực thi bên trong
     3. Dùng regex loại bỏ các thẻ tự đống nguy hiểm còn sót lại
-    4. Dùng thư viện bleach để bóc tách triệt để mọi thẻ HTML còn sót lại
+    4. Dùng thư viện nh3 (Rust ammonia) để bóc tách triệt để mọi thẻ HTML còn sót lại
     5. Cắt bỏ khoảng trắng thừa giữa hai đầu chuỗi
     """
     if not value:
@@ -34,8 +36,8 @@ def sanitize_text(value: str) -> str:
     # Bước 2: Xoá các thẻ tự đóng nguy hiểm còn sót lại
     value = _DANGEROUS_SELF_CLOSING_RE.sub('', value)
 
-    # Bước 3: Dùng bleach loại bỏ tất cả các thẻ HTML còn lại
-    return bleach.clean(value, tags=[], attributes={}, strip=True).strip()
+    # Bước 3: Dùng nh3 loại bỏ tất cả các thẻ HTML còn lại (nh3 mặc định cũng dọn sạch thẻ script/style)
+    return nh3.clean(value, tags=set()).strip()
 
 def sanitize_url(value: str) -> str:
     """

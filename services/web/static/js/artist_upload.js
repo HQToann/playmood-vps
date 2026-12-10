@@ -1,3 +1,4 @@
+// static/js/artist_upload.js - Logic form tải lên bài hát mới (audio, ảnh bìa, thể loại) cho nghệ sĩ
 document.addEventListener('DOMContentLoaded', function() {
     const form = document.getElementById('uploadSongForm');
     const genreSelect = document.getElementById('genreSelect');

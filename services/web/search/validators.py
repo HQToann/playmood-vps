@@ -1,3 +1,4 @@
+# search/validators.py - Kiểm tra từ khóa tìm kiếm, tham số lọc bài hát và phân trang
 from accounts.exceptions import ValidationError
 
 SEARCH_Q_MIN_LEN = 1

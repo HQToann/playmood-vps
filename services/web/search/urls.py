@@ -1,3 +1,4 @@
+# search/urls.py - Định tuyến REST API tìm kiếm (/api/v1/search/)
 from django.urls import path
 from search.views import SearchAllView, SongSearchView, ArtistSearchView, PlaylistSearchView, UserSearchView
 

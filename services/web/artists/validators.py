@@ -1,3 +1,4 @@
+# artists/validators.py - Kiểm tra và làm sạch dữ liệu tạo/cập nhật hồ sơ nghệ sĩ, ảnh bìa và tham số lọc
 """
 artists/validators.py
 

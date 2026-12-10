@@ -1,3 +1,4 @@
+# notifications/models.py - Model Notification lưu thông báo tương tác, hệ thống và trạng thái đã đọc
 import uuid
 from django.db import models
 

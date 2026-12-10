@@ -1,3 +1,4 @@
+// static/js/create_playlist.js - Logic modal tạo mới và chỉnh sửa playlist (tên, mô tả, công khai/riêng tư)
 // getCookie() đã được định nghĩa trong main.js (global)
 // Dùng window.getCookie hoặc getCookie từ global scope
 

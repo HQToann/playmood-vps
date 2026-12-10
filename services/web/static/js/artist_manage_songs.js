@@ -1,3 +1,4 @@
+// static/js/artist_manage_songs.js - Logic quản lý bài hát đã tải lên, chỉnh sửa, xuất bản/ẩn và kháng cáo của nghệ sĩ
         document.addEventListener('DOMContentLoaded', function() {
             const userId = window.CURRENT_USER_ID;
             const songsContainer = document.getElementById('songsListContainer');

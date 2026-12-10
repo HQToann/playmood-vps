@@ -1,0 +1,30 @@
+# Kiểm tra bộ test hồi quy xuyên tầng (hạ tầng, bảo mật K8s/Docker, giám sát) trước khi deploy
+
+name: Infra & Security Regression
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "infra/**"
+      - "k3s/**"
+      - "tests/regression/**"
+      - ".github/workflows/**"
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  regression:
+    runs-on: [self-hosted, vm1]
+    timeout-minutes: 10
+    steps:
+      - name: 1. Checkout toàn bộ repo
+        uses: actions/checkout@v4
+
+      - name: 2. Kiểm tra YAML K3s, cú pháp Bash script và chạy test hồi quy
+        run: |
+          bash -n infra/common.sh infra/setup-vm1.sh infra/setup-vm2.sh infra/setup-vm3.sh infra/setup-vm4.sh infra/backup-postgres.sh infra/restore-postgres.sh infra/setup-monitoring.sh infra/setup-monitoring-agent.sh
+          python3 -m unittest discover -s tests/regression -v

@@ -1,3 +1,4 @@
+// static/js/album_detail.js - Logic hiển thị chi tiết album, phát nhạc và quản lý bài hát trong album
 document.addEventListener('DOMContentLoaded', function() {
     // Helper để lấy CSRF token
     function getCookie(name) {

@@ -1,3 +1,4 @@
+# recommender/evaluate.py - Chia tập train/test và đánh giá mô hình gợi ý qua Recall@K, Precision@K
 from typing import Any, Dict, List, Set, Tuple
 
 import numpy as np

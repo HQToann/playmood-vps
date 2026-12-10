@@ -1,3 +1,5 @@
+# k3s/realtime/service.yaml - Service ClusterIP cho playmood-realtime (cổng 80 -> 8001)
+
 apiVersion: v1
 kind: Service
 metadata:

@@ -1,3 +1,5 @@
+# Kiểm thử + pip-audit, sau đó build Docker image playmood-recommender theo commit SHA và khởi động lại container trên vm2
+
 name: Deploy recommender
 
 on:
@@ -13,8 +15,48 @@ concurrency:
   group: deploy-recommender
   cancel-in-progress: false
 
+env:
+  IMAGE_REPO: playmood-recommender
+  IMAGE_TAG: ${{ github.sha }}
+
 jobs:
+  test:
+    runs-on: [self-hosted, vm2]
+    timeout-minutes: 15
+    steps:
+      - name: 1. Checkout mã nguồn recommender
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            services/recommender
+          sparse-checkout-cone-mode: true
+
+      - name: 2. Kiểm tra Dockerfile recommender
+        id: code
+        run: |
+          if [ -f services/recommender/Dockerfile ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "Chưa có services/recommender/Dockerfile, bỏ qua test/deploy."
+          fi
+
+      - name: 3. Chạy pip-audit & unit tests Recommender (chặn deploy nếu lỗi)
+        if: steps.code.outputs.ready == 'true'
+        run: |
+          docker run --rm \
+            -v "$PWD/services/recommender:/app" \
+            -w /app \
+            python:3.11-slim sh -c '
+              set -e
+              pip install --no-cache-dir -r requirements.txt pip-audit
+              pip-audit -r requirements.txt
+              python -m compileall -q recommender
+              python -m unittest discover -s tests -v
+            '
+
   deploy:
+    needs: test
     runs-on: [self-hosted, vm2]
     timeout-minutes: 20
     steps:
@@ -35,13 +77,13 @@ jobs:
             echo "Chưa có services/recommender/Dockerfile, bỏ qua deploy."
           fi
 
-      - name: 3. Build Docker Image Recommender
+      - name: 3. Build Docker Image Recommender (tag theo commit SHA)
         if: steps.code.outputs.ready == 'true'
         run: |
-          echo "==> Đang build image playmood-recommender:latest..."
-          docker build -t playmood-recommender:latest services/recommender/
+          echo "==> Đang build image ${IMAGE_REPO}:${IMAGE_TAG}..."
+          docker build -t "${IMAGE_REPO}:${IMAGE_TAG}" -t "${IMAGE_REPO}:latest" services/recommender/
 
-      - name: 4. Khởi động lại Container Recommender
+      - name: 4. Khởi động lại Container Recommender với image SHA
         if: steps.code.outputs.ready == 'true'
         run: |
           docker rm -f playmood-recommender || true
@@ -52,11 +94,13 @@ jobs:
           docker run -d \
             --name playmood-recommender \
             --restart unless-stopped \
+            --memory="${RECSYS_MEMORY_LIMIT:-1g}" \
+            --memory-swap="${RECSYS_MEMORY_LIMIT:-1g}" \
             $ENV_ARG \
-            playmood-recommender:latest
+            "${IMAGE_REPO}:${IMAGE_TAG}"
           sleep 5
           docker ps --filter "name=playmood-recommender" --filter "status=running"
 
-      - name: 5. Dọn image cũ
+      - name: 5. Dọn layer Docker cũ (giữ image SHA để rollback)
         if: always()
         run: docker image prune -f

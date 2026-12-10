@@ -1,4 +1,4 @@
-
+// static/js/recent.js - Logic tải và xóa lịch sử nghe nhạc gần đây của người dùng
 window.toggleSelectAll = function(checkbox) {
     document.querySelectorAll('.song-checkbox').forEach(cb => cb.checked = checkbox.checked);
     updateBulkDeleteBtn();

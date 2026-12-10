@@ -1,3 +1,4 @@
+// static/js/top_header.js - Logic thanh tìm kiếm gợi ý nhanh và dropdown thông báo trên header
 (function() {
     // Hàm xử lý click document (lưu vào window để remove dễ dàng)
     if (window._pmHandleDocClick) {

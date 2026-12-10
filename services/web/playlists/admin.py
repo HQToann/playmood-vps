@@ -1,3 +1,4 @@
+# playlists/admin.py - Đăng ký giao diện quản trị Django Admin cho Playlist và PlaylistSong
 """playlists/admin.py"""
 from django.contrib import admin
 from django.contrib.admin import ModelAdmin

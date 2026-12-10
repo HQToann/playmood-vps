@@ -1,3 +1,4 @@
+# artists/views.py - Tầng HTTP xử lý các endpoint hồ sơ nghệ sĩ và thống kê (/api/v1/artists/)
 """
 artists/views.py
 
@@ -17,15 +18,7 @@ from django.views import View
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_protect
 
-from accounts.decorators import require_auth, require_artist
-from accounts.exceptions import ValidationError, PermissionDenied, NotFound, AlreadyExists
-
-from artists.exceptions import (
-    ArtistProfileNotFound,
-    ArtistProfileAlreadyExists,
-    NotArtistProfileOwner,
-    UserNotArtist,
-)
+from accounts.decorators import require_artist
 from artists.validators import (
     validate_artist_profile_create, validate_artist_profile_update,
     validate_list_artists_params,
@@ -51,69 +44,8 @@ def parse_json_body(request) -> dict:
     except (json.JSONDecodeError, ValueError):
         return {}
     
-def handle_exception(e: Exception) -> JsonResponse:
-    """
-    Map exception nghiệp vụ snag HTTP response chuẩn. Dùng chung cho mọi view trong app"""
-    if isinstance(e, ValidationError):
-        return JsonResponse(
-            {
-                'success': False,
-                'error': {
-                    'code': 'VALIDATION_ERROR',
-                    'message': e.message,
-                    'fields': e.fields,
-                }
-            },
-            status=400,
-        )
-    
-    if isinstance(e, (NotArtistProfileOwner, PermissionDenied, UserNotArtist)):
-        return JsonResponse (
-            {
-                'success': False,
-                'error': {
-                    'code': e.error_code,
-                    'message': e.message,
-                }
-            },
-            status=403,
-        )
-    
-    if isinstance(e, (ArtistProfileNotFound, NotFound)):
-        return JsonResponse (
-            {
-                'success': False,
-                'error': {
-                    'code': 'NOT_FOUND',
-                    'message': e.message,
-                }
-            },
-            status=404,
-        )
-    
-    if isinstance(e, (ArtistProfileAlreadyExists, AlreadyExists)):
-        return JsonResponse(
-            {
-                'success': False,
-                'error': {
-                    'code': 'ALREADY_EXISTS',
-                    'message': e.message,
-                }
-            },
-            status=409,
-        )
-    
-    logger.exception('Unhandle exception in artists view: %s', e)
-    return JsonResponse (
-        {
-            'success': False,
-            'error': {
-                'code': 'SERVER_ERROR',
-                'message': 'Lỗi server'
-            }
-        },
-        status=500,
-    )
+from utils.exceptions import handle_exception
+
 
 class ArtistListView(View):
     """

@@ -1,3 +1,4 @@
+// static/js/chat.js - Logic kết nối WebSocket chat, tải cuộc trò chuyện, gửi/nhận tin nhắn và ảnh
 // static/js/chat.js
 
 var chatSocket = null;
@@ -9,6 +10,74 @@ var isTyping = false;
 // Variables for grouping messages
 var lastMessageSenderId = null;
 var lastMessageTimestamp = null;
+var renderedMessageIds = new Set();
+
+var DEFAULT_CHAT_MEDIA_COVER = 'https://images.unsplash.com/photo-1614680376593-902f74a7460c?ixlib=rb-4.0.3&auto=format&fit=crop&w=300&q=80';
+var DEFAULT_CHAT_AVATAR = 'https://ui-avatars.com/api/?name=User';
+
+function getSafeMediaUrl(rawUrl, fallback = '', allowDataImage = false) {
+    if (typeof rawUrl !== 'string') return fallback;
+    const trimmed = rawUrl.trim();
+    if (!trimmed) return fallback;
+
+    if (allowDataImage && /^data:image\/(png|jpeg|jpg|gif|webp);base64,/i.test(trimmed)) {
+        return trimmed;
+    }
+    if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
+        return trimmed;
+    }
+
+    try {
+        const parsed = new URL(trimmed, window.location.origin);
+        if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+            return parsed.href;
+        }
+    } catch (_) {
+        return fallback;
+    }
+    return fallback;
+}
+
+function createSharedMediaCard({ href, cover, title, iconClass, subtitle, onClick }) {
+    const link = document.createElement('a');
+    link.href = href;
+    link.className = 'msg-song-card text-decoration-none';
+    if (onClick) {
+        link.addEventListener('click', (e) => {
+            e.preventDefault();
+            onClick();
+        });
+    } else {
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+    }
+
+    const img = document.createElement('img');
+    img.src = getSafeMediaUrl(cover, DEFAULT_CHAT_MEDIA_COVER);
+    img.className = 'msg-song-cover shadow-sm';
+    link.appendChild(img);
+
+    const info = document.createElement('div');
+    info.className = 'overflow-hidden';
+
+    const titleEl = document.createElement('div');
+    titleEl.className = 'text-truncate fw-bold text-white';
+    titleEl.style.fontSize = '0.85rem';
+    titleEl.textContent = title || '';
+
+    const subEl = document.createElement('div');
+    subEl.className = 'text-truncate text-white-50';
+    subEl.style.fontSize = '0.75rem';
+    const icon = document.createElement('i');
+    icon.className = iconClass;
+    subEl.appendChild(icon);
+    subEl.appendChild(document.createTextNode(` ${subtitle}`));
+
+    info.appendChild(titleEl);
+    info.appendChild(subEl);
+    link.appendChild(info);
+    return link;
+}
 
 // DOM Elements
 var chatWidget = document.getElementById('chatWidget');
@@ -45,7 +114,42 @@ function closeChat() {
     currentTargetUserId = null;
     lastMessageSenderId = null;
     lastMessageTimestamp = null;
+    renderedMessageIds.clear();
 }
+
+// Cập nhật giao diện online header popup chat
+function updateChatHeaderOnlineState(isOnline) {
+    if (!chatHeaderStatus || !chatHeaderOnlineDot) return;
+    if (isOnline) {
+        chatHeaderStatus.innerText = "Đang hoạt động";
+        chatHeaderOnlineDot.classList.remove('offline');
+    } else {
+        chatHeaderStatus.innerText = "Không hoạt động";
+        chatHeaderOnlineDot.classList.add('offline');
+    }
+}
+
+if (window.__pmChatPresenceHandler) {
+    window.removeEventListener('playmood:presence_update', window.__pmChatPresenceHandler);
+}
+window.__pmChatPresenceHandler = function(e) {
+    if (!currentTargetUserId || (chatWidget && chatWidget.classList.contains('d-none'))) return;
+    if (String(e.detail?.user_id) === String(currentTargetUserId)) {
+        updateChatHeaderOnlineState(e.detail?.status === 'online');
+    }
+};
+window.addEventListener('playmood:presence_update', window.__pmChatPresenceHandler);
+
+if (window.__pmChatPresenceSnapshotHandler) {
+    window.removeEventListener('playmood:presence_snapshot', window.__pmChatPresenceSnapshotHandler);
+}
+window.__pmChatPresenceSnapshotHandler = function() {
+    if (!currentTargetUserId || (chatWidget && chatWidget.classList.contains('d-none'))) return;
+    if (window.__pmOnlineUserIds instanceof Set) {
+        updateChatHeaderOnlineState(window.__pmOnlineUserIds.has(String(currentTargetUserId)));
+    }
+};
+window.addEventListener('playmood:presence_snapshot', window.__pmChatPresenceSnapshotHandler);
 
 // Mở chat từ màn hình bạn bè
 window.openChat = async function(friendId, friendName, friendAvatar, isOnline = false) {
@@ -71,17 +175,15 @@ window.openChat = async function(friendId, friendName, friendAvatar, isOnline = 
     chatHeaderAvatar.src = friendAvatar;
     chatHeaderProfileLink.href = `/profile/${friendId}/`;
     
-    if (isOnline) {
-        chatHeaderStatus.innerText = "Đang hoạt động";
-        chatHeaderOnlineDot.classList.remove('offline');
-    } else {
-        chatHeaderStatus.innerText = "Không hoạt động";
-        chatHeaderOnlineDot.classList.add('offline');
-    }
+    const effectiveOnline = (window.__pmPresenceReady && window.__pmOnlineUserIds instanceof Set)
+        ? window.__pmOnlineUserIds.has(String(friendId))
+        : Boolean(isOnline);
+    updateChatHeaderOnlineState(effectiveOnline);
 
     // Hiển thị khung chat (Loading)
     chatWidget.classList.remove('d-none');
     chatMessages.innerHTML = '';
+    renderedMessageIds.clear();
     chatLoading.classList.remove('d-none');
     chatInput.value = '';
     updateSendButtonState();
@@ -127,6 +229,7 @@ async function loadMessageHistory(conversationId) {
         
         if (data.success && data.data.items) {
             chatMessages.innerHTML = '';
+            renderedMessageIds.clear();
             lastMessageSenderId = null;
             lastMessageTimestamp = null;
             
@@ -150,54 +253,73 @@ function connectWebSocket(conversationId) {
 
     const protocol = window.location.protocol === 'https:' ? 'wss://' : 'ws://';
     const wsUrl = `${protocol}${window.location.host}/ws/chat/conversation/${conversationId}/`;
-    
-    chatSocket = new WebSocket(wsUrl);
-    
-    chatSocket.onopen = function(e) {
-        console.log("Đã kết nối WebSocket Chat");
-        // Gửi event đã xem khi vừa kết nối vào room
-        chatSocket.send(JSON.stringify({
-            'type': 'mark_read'
-        }));
-    };
-    
-    chatSocket.onmessage = function(e) {
-        const data = JSON.parse(e.data);
-        const eventType = data.type;
-        
-        if (eventType === 'new_message') {
-            const msg = data.data;
-            appendMessageToUI(msg);
-            scrollToBottom();
-            
-            // Ẩn chữ đang gõ nếu có tin nhắn gửi tới
-            if (msg.sender && msg.sender.id !== window.CURRENT_USER_ID) {
-                hideTypingIndicator();
-                // Đánh dấu đã đọc nếu đang mở chat
-                if (document.visibilityState === 'visible') {
-                    chatSocket.send(JSON.stringify({ 'type': 'mark_read' }));
-                }
+
+    const handlers = {
+        onopen() {
+            console.log("Đã kết nối WebSocket Chat");
+            // Gửi event đã xem khi vừa kết nối vào room
+            if (chatSocket && chatSocket.readyState === WebSocket.OPEN) {
+                chatSocket.send(JSON.stringify({
+                    'type': 'mark_read'
+                }));
             }
-        } else if (eventType === 'typing_status') {
-            if (data.user_id !== window.CURRENT_USER_ID) {
-                if (data.is_typing) {
-                    showTypingIndicator();
-                } else {
+        },
+        onmessage(e) {
+            const data = JSON.parse(e.data);
+            const eventType = data.type;
+
+            if (eventType === 'new_message') {
+                const msg = data.data;
+                appendMessageToUI(msg);
+                scrollToBottom();
+
+                // Ẩn chữ đang gõ nếu có tin nhắn gửi tới
+                if (msg.sender && msg.sender.id !== window.CURRENT_USER_ID) {
                     hideTypingIndicator();
+                    // Đánh dấu đã đọc nếu đang mở chat
+                    if (document.visibilityState === 'visible' && chatSocket && chatSocket.readyState === WebSocket.OPEN) {
+                        chatSocket.send(JSON.stringify({ 'type': 'mark_read' }));
+                    }
                 }
+            } else if (eventType === 'typing_status') {
+                if (data.user_id !== window.CURRENT_USER_ID) {
+                    if (data.is_typing) {
+                        showTypingIndicator();
+                    } else {
+                        hideTypingIndicator();
+                    }
+                }
+            } else if (eventType === 'read_receipt') {
+                // Có thể xử lý hiện chữ "Đã xem" dưới tin nhắn cuối cùng
+            } else if (eventType === 'error' && data.message) {
+                alert(data.message);
             }
-        } else if (eventType === 'read_receipt') {
-            // Có thể xử lý hiện chữ "Đã xem" dưới tin nhắn cuối cùng
-        }
+        },
+        onclose() {
+            console.log("WebSocket Chat bị đóng");
+        },
     };
-    
-    chatSocket.onclose = function(e) {
-        console.log("WebSocket Chat bị đóng");
-    };
+
+    if (typeof window.pmCreateManagedWebSocket === 'function') {
+        chatSocket = window.pmCreateManagedWebSocket(wsUrl, handlers);
+    } else {
+        chatSocket = new WebSocket(wsUrl);
+        chatSocket.onopen = handlers.onopen;
+        chatSocket.onmessage = handlers.onmessage;
+        chatSocket.onclose = handlers.onclose;
+    }
 }
 
 // Render bong bóng tin nhắn
 function appendMessageToUI(msg) {
+    if (!msg) return;
+    if (msg.id) {
+        const msgId = String(msg.id);
+        if (renderedMessageIds.has(msgId)) {
+            return;
+        }
+    }
+
     const isMe = msg.sender && msg.sender.id === window.CURRENT_USER_ID;
     const msgTime = new Date(msg.created_at);
     
@@ -235,6 +357,9 @@ function appendMessageToUI(msg) {
 
     const wrapper = document.createElement('div');
     wrapper.className = `msg-wrapper ${isMe ? 'me' : 'them'}`;
+    if (msg.id) {
+        wrapper.dataset.msgId = String(msg.id);
+    }
     
     // Cấu trúc flex ngang cho wrapper để đặt avatar
     wrapper.style.display = 'flex';
@@ -248,83 +373,137 @@ function appendMessageToUI(msg) {
         wrapper.style.marginTop = '10px';
     }
     
-    let contentHtml = '';
-    
+    const bubbleEl = document.createElement('div');
+    bubbleEl.className = 'msg-bubble';
+    let hasContent = false;
+
     if (msg.image_url) {
-        contentHtml += `<img src="${msg.image_url}" class="msg-image" onclick="window.open(this.src, '_blank')">`;
+        const safeImgUrl = getSafeMediaUrl(msg.image_url, '');
+        if (safeImgUrl) {
+            const imgEl = document.createElement('img');
+            imgEl.src = safeImgUrl;
+            imgEl.className = 'msg-image';
+            imgEl.addEventListener('click', () => window.open(safeImgUrl, '_blank', 'noopener,noreferrer'));
+            bubbleEl.appendChild(imgEl);
+            hasContent = true;
+        }
     }
     if (msg.content) {
-        const text = msg.content.replace(/</g, "&lt;").replace(/>/g, "&gt;");
-        contentHtml += `<div>${text}</div>`;
+        const textDiv = document.createElement('div');
+        textDiv.textContent = msg.content;
+        bubbleEl.appendChild(textDiv);
+        hasContent = true;
     }
     if (msg.shared_song) {
         const song = msg.shared_song;
-        const fallbackCover = "https://images.unsplash.com/photo-1614680376593-902f74a7460c?ixlib=rb-4.0.3&auto=format&fit=crop&w=300&q=80";
-        contentHtml += `
-            <a href="javascript:void(0)" onclick="if(typeof playSong === 'function') playSong('${song.id}')" class="msg-song-card text-decoration-none">
-                <img src="${song.cover_image || fallbackCover}" class="msg-song-cover shadow-sm">
-                <div class="overflow-hidden">
-                    <div class="text-truncate fw-bold text-white" style="font-size:0.85rem;">${song.title}</div>
-                    <div class="text-truncate text-white-50" style="font-size:0.75rem;"><i class="bi bi-music-note-beamed text-accent"></i> Bài hát</div>
-                </div>
-            </a>
-        `;
+        bubbleEl.appendChild(createSharedMediaCard({
+            href: '#',
+            cover: song.cover_image,
+            title: song.title,
+            iconClass: 'bi bi-music-note-beamed text-accent',
+            subtitle: 'Bài hát',
+            onClick: () => {
+                if (typeof playSong === 'function') playSong(song.id);
+            },
+        }));
+        hasContent = true;
     }
     if (msg.shared_album) {
         const album = msg.shared_album;
-        const fallbackCover = "https://images.unsplash.com/photo-1614680376593-902f74a7460c?ixlib=rb-4.0.3&auto=format&fit=crop&w=300&q=80";
-        contentHtml += `
-            <a href="/album/${album.id}/" target="_blank" class="msg-song-card text-decoration-none">
-                <img src="${album.cover_image || fallbackCover}" class="msg-song-cover shadow-sm">
-                <div class="overflow-hidden">
-                    <div class="text-truncate fw-bold text-white" style="font-size:0.85rem;">${album.title}</div>
-                    <div class="text-truncate text-white-50" style="font-size:0.75rem;"><i class="bi bi-disc text-accent"></i> Album</div>
-                </div>
-            </a>
-        `;
+        bubbleEl.appendChild(createSharedMediaCard({
+            href: `/album/${encodeURIComponent(album.id)}/`,
+            cover: album.cover_image,
+            title: album.title,
+            iconClass: 'bi bi-disc text-accent',
+            subtitle: 'Album',
+        }));
+        hasContent = true;
     }
     if (msg.shared_playlist) {
         const playlist = msg.shared_playlist;
-        const fallbackCover = "https://images.unsplash.com/photo-1614680376593-902f74a7460c?ixlib=rb-4.0.3&auto=format&fit=crop&w=300&q=80";
-        contentHtml += `
-            <a href="/playlist/${playlist.id}/" target="_blank" class="msg-song-card text-decoration-none">
-                <img src="${playlist.cover_image || fallbackCover}" class="msg-song-cover shadow-sm">
-                <div class="overflow-hidden">
-                    <div class="text-truncate fw-bold text-white" style="font-size:0.85rem;">${playlist.title}</div>
-                    <div class="text-truncate text-white-50" style="font-size:0.75rem;"><i class="bi bi-collection-play text-accent"></i> Playlist</div>
-                </div>
-            </a>
-        `;
+        bubbleEl.appendChild(createSharedMediaCard({
+            href: `/playlist/${encodeURIComponent(playlist.id)}/`,
+            cover: playlist.cover_image,
+            title: playlist.title,
+            iconClass: 'bi bi-collection-play text-accent',
+            subtitle: 'Playlist',
+        }));
+        hasContent = true;
     }
     if (msg.shared_post) {
         const post = msg.shared_post;
-        contentHtml += `
-            <a href="/feed/" target="_blank" class="msg-song-card text-decoration-none" style="padding: 10px; flex-direction: column; align-items: flex-start; max-width: 200px;">
-                <div class="overflow-hidden mb-2">
-                    <div class="text-truncate fw-bold text-white" style="font-size:0.85rem;">${post.author}</div>
-                    <div class="text-truncate text-white-50" style="font-size:0.75rem;"><i class="bi bi-file-post text-accent"></i> Bài viết</div>
-                </div>
-                <div class="text-truncate text-white" style="font-size:0.85rem; max-width: 100%; white-space: normal; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;">${post.content}</div>
-            </a>
-        `;
-    }
-    if (!contentHtml) return;
+        const postLink = document.createElement('a');
+        postLink.href = '/feed/';
+        postLink.target = '_blank';
+        postLink.rel = 'noopener noreferrer';
+        postLink.className = 'msg-song-card text-decoration-none';
+        postLink.style.padding = '10px';
+        postLink.style.flexDirection = 'column';
+        postLink.style.alignItems = 'flex-start';
+        postLink.style.maxWidth = '200px';
 
-    let avatarHtml = '';
-    if (!isMe) {
-        const avatarUrl = msg.sender?.avatar || 'https://ui-avatars.com/api/?name=User';
-        avatarHtml = `<img src="${avatarUrl}" class="rounded-circle msg-avatar-img" style="width: 28px; height: 28px; object-fit: cover; flex-shrink: 0; transition: visibility 0s;">`;
+        const headerDiv = document.createElement('div');
+        headerDiv.className = 'overflow-hidden mb-2';
+
+        const authorDiv = document.createElement('div');
+        authorDiv.className = 'text-truncate fw-bold text-white';
+        authorDiv.style.fontSize = '0.85rem';
+        authorDiv.textContent = post.author || '';
+
+        const labelDiv = document.createElement('div');
+        labelDiv.className = 'text-truncate text-white-50';
+        labelDiv.style.fontSize = '0.75rem';
+        const postIcon = document.createElement('i');
+        postIcon.className = 'bi bi-file-post text-accent';
+        labelDiv.appendChild(postIcon);
+        labelDiv.appendChild(document.createTextNode(' Bài viết'));
+
+        headerDiv.appendChild(authorDiv);
+        headerDiv.appendChild(labelDiv);
+
+        const contentDiv = document.createElement('div');
+        contentDiv.className = 'text-truncate text-white';
+        contentDiv.style.fontSize = '0.85rem';
+        contentDiv.style.maxWidth = '100%';
+        contentDiv.style.whiteSpace = 'normal';
+        contentDiv.style.display = '-webkit-box';
+        contentDiv.style.webkitLineClamp = '3';
+        contentDiv.style.webkitBoxOrient = 'vertical';
+        contentDiv.style.overflow = 'hidden';
+        contentDiv.textContent = post.content || '';
+
+        postLink.appendChild(headerDiv);
+        postLink.appendChild(contentDiv);
+        bubbleEl.appendChild(postLink);
+        hasContent = true;
     }
-    
+    if (!hasContent) return;
+
+    if (!isMe) {
+        const avatarImg = document.createElement('img');
+        avatarImg.src = getSafeMediaUrl(msg.sender?.avatar, DEFAULT_CHAT_AVATAR);
+        avatarImg.className = 'rounded-circle msg-avatar-img';
+        avatarImg.style.width = '28px';
+        avatarImg.style.height = '28px';
+        avatarImg.style.objectFit = 'cover';
+        avatarImg.style.flexShrink = '0';
+        avatarImg.style.transition = 'visibility 0s';
+        wrapper.appendChild(avatarImg);
+    }
+
     // Gói bong bóng vào một div con để căn lề phải cho tin nhắn của mình
-    wrapper.innerHTML = `
-        ${avatarHtml}
-        <div style="display: flex; flex-direction: column; max-width: ${isMe ? '100%' : 'calc(100% - 36px)'}; ${isMe ? 'align-items: flex-end;' : 'align-items: flex-start;'}">
-            <div class="msg-bubble">${contentHtml}</div>
-        </div>
-    `;
+    const colDiv = document.createElement('div');
+    colDiv.style.display = 'flex';
+    colDiv.style.flexDirection = 'column';
+    colDiv.style.maxWidth = isMe ? '100%' : 'calc(100% - 36px)';
+    colDiv.style.alignItems = isMe ? 'flex-end' : 'flex-start';
+    colDiv.appendChild(bubbleEl);
+    wrapper.appendChild(colDiv);
     
     chatMessages.appendChild(wrapper);
+    if (msg.id) {
+        renderedMessageIds.add(String(msg.id));
+    }
     
     lastMessageSenderId = msg.sender?.id;
     lastMessageTimestamp = msgTime;
@@ -338,29 +517,37 @@ var pendingAttachment = null; // Có thể là {type: 'image', file: File, previ
 
 // Xử lý hiển thị Preview
 function updateAttachmentPreview() {
+    chatAttachmentPreviewContent.replaceChildren();
     if (!pendingAttachment) {
         chatAttachmentPreview.classList.add('d-none');
         chatAttachmentPreview.classList.remove('d-flex');
-        chatAttachmentPreviewContent.innerHTML = '';
         updateSendButtonState();
         return;
     }
 
     chatAttachmentPreview.classList.remove('d-none');
     chatAttachmentPreview.classList.add('d-flex');
-    
+
+    const img = document.createElement('img');
+    img.className = 'rounded';
+    img.style.width = '40px';
+    img.style.height = '40px';
+    img.style.objectFit = 'cover';
+
+    const label = document.createElement('span');
+    label.className = 'text-truncate text-white';
+    label.style.fontSize = '0.85rem';
+
     if (pendingAttachment.type === 'image') {
-        chatAttachmentPreviewContent.innerHTML = `
-            <img src="${pendingAttachment.preview}" class="rounded" style="width: 40px; height: 40px; object-fit: cover;">
-            <span class="text-truncate text-white" style="font-size: 0.85rem;">Hình ảnh đính kèm</span>
-        `;
+        img.src = getSafeMediaUrl(pendingAttachment.preview, DEFAULT_CHAT_MEDIA_COVER, true);
+        label.textContent = 'Hình ảnh đính kèm';
     } else if (pendingAttachment.type === 'song') {
-        chatAttachmentPreviewContent.innerHTML = `
-            <img src="${pendingAttachment.cover}" class="rounded" style="width: 40px; height: 40px; object-fit: cover;">
-            <span class="text-truncate text-white" style="font-size: 0.85rem;">${pendingAttachment.title}</span>
-        `;
+        img.src = getSafeMediaUrl(pendingAttachment.cover, DEFAULT_CHAT_MEDIA_COVER);
+        label.textContent = pendingAttachment.title || '';
     }
-    
+
+    chatAttachmentPreviewContent.appendChild(img);
+    chatAttachmentPreviewContent.appendChild(label);
     updateSendButtonState();
 }
 
@@ -594,46 +781,65 @@ if (chatShareMusicModalEl) {
 }
 
 function renderMusicResults(songs) {
-    chatShareMusicResults.innerHTML = '';
-    
+    chatShareMusicResults.replaceChildren();
+
     songs.forEach(song => {
         const item = document.createElement('div');
         item.className = 'd-flex align-items-center justify-content-between p-2 rounded';
         item.style.cursor = 'pointer';
         item.style.transition = 'background 0.2s';
-        
-        // Hover effect
+
         item.onmouseover = () => item.style.background = 'rgba(255,255,255,0.05)';
         item.onmouseout = () => item.style.background = 'transparent';
-        
+
+        const safeCover = getSafeMediaUrl(song.cover_image, DEFAULT_CHAT_MEDIA_COVER);
+        const artist = song.artist?.display_name || 'Nghệ sĩ';
+
         item.onclick = () => {
-            // Chọn bài này làm pendingAttachment
             pendingAttachment = {
                 type: 'song',
                 id: song.id,
                 title: song.title,
-                cover: song.cover_image || 'https://images.unsplash.com/photo-1614680376593-902f74a7460c?ixlib=rb-4.0.3&auto=format&fit=crop&w=300&q=80'
+                cover: safeCover,
             };
-            
+
             bootstrap.Modal.getInstance(chatShareMusicModalEl).hide();
             updateAttachmentPreview();
         };
-        
-        const fallback = 'https://images.unsplash.com/photo-1614680376593-902f74a7460c?ixlib=rb-4.0.3&auto=format&fit=crop&w=300&q=80';
-        const cover = song.cover_image || fallback;
-        const artist = song.artist?.display_name || 'Nghệ sĩ';
-        
-        item.innerHTML = `
-            <div class="d-flex align-items-center gap-3 overflow-hidden">
-                <img src="${cover}" class="rounded" style="width: 48px; height: 48px; object-fit: cover;">
-                <div class="overflow-hidden">
-                    <div class="text-truncate fw-bold text-white mb-1" style="font-size:0.9rem;">${song.title}</div>
-                    <div class="text-truncate text-white-50" style="font-size:0.8rem;">${artist}</div>
-                </div>
-            </div>
-            <i class="bi bi-send text-accent fs-5"></i>
-        `;
-        
+
+        const row = document.createElement('div');
+        row.className = 'd-flex align-items-center gap-3 overflow-hidden';
+
+        const img = document.createElement('img');
+        img.src = safeCover;
+        img.className = 'rounded';
+        img.style.width = '48px';
+        img.style.height = '48px';
+        img.style.objectFit = 'cover';
+
+        const info = document.createElement('div');
+        info.className = 'overflow-hidden';
+
+        const titleEl = document.createElement('div');
+        titleEl.className = 'text-truncate fw-bold text-white mb-1';
+        titleEl.style.fontSize = '0.9rem';
+        titleEl.textContent = song.title || '';
+
+        const artistEl = document.createElement('div');
+        artistEl.className = 'text-truncate text-white-50';
+        artistEl.style.fontSize = '0.8rem';
+        artistEl.textContent = artist;
+
+        info.appendChild(titleEl);
+        info.appendChild(artistEl);
+        row.appendChild(img);
+        row.appendChild(info);
+
+        const sendIcon = document.createElement('i');
+        sendIcon.className = 'bi bi-send text-accent fs-5';
+
+        item.appendChild(row);
+        item.appendChild(sendIcon);
         chatShareMusicResults.appendChild(item);
     });
 }

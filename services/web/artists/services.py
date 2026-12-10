@@ -1,3 +1,4 @@
+# artists/services.py - Tầng ghi nghiệp vụ tạo, cập nhật hồ sơ nghệ sĩ và ảnh bìa
 """
 artists/service.py
 

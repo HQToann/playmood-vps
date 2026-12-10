@@ -1,5 +1,4 @@
-@"
-# --- Python & Pipenv ---
+# Python & Pipenv
 __pycache__/
 *.pyc
 *.pyo
@@ -42,14 +41,10 @@ node_modules/
 staticfiles/
 media/
 
-# --- Recommender Data ---
+# Recommender Data
 services/recommender/data/raw/
 data/raw/
 
-# --- Documentation ---
+# Documentation & Load Test Outputs
 docs/
-!docs/.gitkeep
-
-# Tài liệu
-BAO_CAO_DO_AN_PLAYMOOD_MICROSERVICES.docx
-generate_report.py
+tests/load/summary-*.json

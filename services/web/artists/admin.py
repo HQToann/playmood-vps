@@ -1,3 +1,4 @@
+# artists/admin.py - Đăng ký giao diện quản trị Django Admin cho ArtistProfile
 from django.contrib import admin
 from django.contrib.admin import ModelAdmin
 from artists.models import ArtistProfile

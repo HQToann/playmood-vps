@@ -1,3 +1,4 @@
+# chat/admin.py - Đăng ký giao diện quản trị Django Admin cho Conversation và Message
 from django.contrib import admin
 from .models import Conversation, Message
 

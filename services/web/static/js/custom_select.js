@@ -1,3 +1,4 @@
+// static/js/custom_select.js - Khởi tạo component select tùy biến giao diện cho các form
 document.addEventListener('DOMContentLoaded', () => {
     function initCustomSelect(select) {
         if (select.dataset.customSelectInitialized) return;

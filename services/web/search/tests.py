@@ -1,3 +1,4 @@
+# search/tests.py - Unit tests cho validators và selectors tìm kiếm của app search
 """
 search/tests.py
 ==================

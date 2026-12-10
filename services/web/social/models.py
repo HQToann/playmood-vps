@@ -1,3 +1,4 @@
+# social/models.py - Models Follow, FollowRequest, MoodTheme, MoodType, Mood và FriendActivity
 """
 social/models.py
 
@@ -12,8 +13,6 @@ Tất cả PK là UUIDField theo quy ước chung của hệ thống.
 import uuid
 from django.db import models
 from django.utils import timezone
-from accounts.models import User
-from music.models import Song
 from music_platform.utils import optimize_cloudinary_url
 
 class Follow(models.Model):

@@ -1,3 +1,4 @@
+# social/selectors.py - Tầng đọc dữ liệu theo dõi, bạn bè, tâm trạng người dùng và hoạt động bạn bè
 """
 social/selectors.py
 

@@ -1,38 +1,18 @@
+# chat/views.py - Tầng HTTP xử lý API cuộc trò chuyện, tin nhắn và upload ảnh chat
 import json
 from django.views import View
 from django.http import JsonResponse
 from django.utils.decorators import method_decorator
-from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.csrf import csrf_protect
 
 # Import các file nghiệp vụ
+from music_platform.realtime_bus import publish_room_on_commit
+from utils.exceptions import handle_exception
+from utils.image_validator import validate_uploaded_image
 from . import selectors
 from . import services
-from .exceptions import ChatException
-from accounts.exceptions import AppException
 
-def handle_exception(e):
-    """Hàm tiện ích để chuyển đổi Exception thành JSON Error Response"""
-    if isinstance(e, AppException):
-        status_code = 400
-        if e.error_code == 'NOT_FOUND':
-            status_code = 404
-        elif e.error_code in ['NOT_FRIENDS', 'PERMISSION_DENIED']:
-            status_code = 403
-            
-        payload = {'code': e.error_code, 'message': e.message}
-        if hasattr(e, 'fields') and e.fields:
-            payload['fields'] = e.fields
-            
-        return JsonResponse({'success': False, 'error': payload}, status=status_code)
-    
-    # Lỗi hệ thống không lường trước được
-    return JsonResponse({
-        'success': False, 
-        'error': {'code': 'SERVER_ERROR', 'message': str(e)}
-    }, status=500)
-
-
-@method_decorator(csrf_exempt, name='dispatch')
+@method_decorator(csrf_protect, name='dispatch')
 class ConversationListView(View):
     """
     GET /api/v1/chat/conversations/
@@ -83,7 +63,7 @@ class ConversationListView(View):
             return handle_exception(e)
 
 
-@method_decorator(csrf_exempt, name='dispatch')
+@method_decorator(csrf_protect, name='dispatch')
 class MessageListView(View):
     """
     GET /api/v1/chat/conversations/<conversation_id>/messages/
@@ -123,25 +103,22 @@ class MessageListView(View):
             body = json.loads(request.body)
             # Gọi services để tạo tin nhắn
             msg = services.create_message(request.user, conversation_id, body)
-            
-            # Bắn qua WebSocket để real-time cho các thành viên trong room
-            from channels.layers import get_channel_layer
-            from asgiref.sync import async_to_sync
-            channel_layer = get_channel_layer()
-            if channel_layer:
-                async_to_sync(channel_layer.group_send)(
-                    f'chat_{conversation_id}',
-                    {
-                        'type': 'chat_message',
-                        'message_data': msg.to_dict()
-                    }
-                )
-            
-            return JsonResponse({'success': True, 'data': msg.to_dict()}, status=201)
+            msg_data = msg.to_dict()
+
+            # Bắn qua Redis Pub/Sub để Pod realtime đẩy tới các thành viên trong room
+            publish_room_on_commit(
+                f'chat_{conversation_id}',
+                {
+                    'type': 'new_message',
+                    'data': msg_data,
+                },
+            )
+
+            return JsonResponse({'success': True, 'data': msg_data}, status=201)
         except Exception as e:
             return handle_exception(e)
 
-@method_decorator(csrf_exempt, name='dispatch')
+@method_decorator(csrf_protect, name='dispatch')
 class UploadImageView(View):
     """
     POST /api/v1/chat/upload-image/
@@ -155,17 +132,14 @@ class UploadImageView(View):
             image_file = request.FILES.get('image')
             if not image_file:
                 return JsonResponse({'success': False, 'error': {'code': 'VALIDATION_ERROR', 'message': 'Không có file ảnh'}}, status=400)
-                
-            # Kiểm tra định dạng
-            allowed_types = ['image/jpeg', 'image/png', 'image/gif', 'image/webp']
-            if image_file.content_type not in allowed_types:
-                return JsonResponse({'success': False, 'error': {'code': 'VALIDATION_ERROR', 'message': 'Định dạng ảnh không hợp lệ'}}, status=400)
-                
+
+            # Kiểm tra giới hạn kích thước (5MB), Content-Type và nội dung ảnh thật bằng Pillow
+            ext = validate_uploaded_image(image_file, field_name='image')
+
             # Upload dùng default_storage (sẽ tự động đẩy lên Cloudinary theo settings)
             from django.core.files.storage import default_storage
             import uuid
-            
-            ext = image_file.name.split('.')[-1]
+
             filename = f"chat_images/{uuid.uuid4()}.{ext}"
             path = default_storage.save(filename, image_file)
             url = default_storage.url(path)

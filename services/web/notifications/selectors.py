@@ -1,3 +1,4 @@
+# notifications/selectors.py - Tầng đọc danh sách thông báo phân trang và đếm số thông báo chưa đọc
 """
 list_notifications() dùng select_related('sender') đề JOIN sẵn thông tin người gửi
 trong 1 query SQL mỗi to_dict chỉ đụng vào self.sender (1 FK), không có vòng lặp query nào phát sinhtheem dù list

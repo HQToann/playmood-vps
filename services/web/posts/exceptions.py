@@ -1,3 +1,4 @@
+# posts/exceptions.py - Custom exceptions cho module bài viết (PostNotFound, CommentNotFound, PostPermissionDenied)
 from accounts.exceptions import AppException
 
 class PostException(AppException):

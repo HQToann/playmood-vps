@@ -1,3 +1,4 @@
+# playlists/exceptions.py - Custom exceptions cho nghiệp vụ playlist (không tìm thấy, không phải chủ sở hữu, trùng bài hát)
 from accounts.exceptions import AppException
 
 #playlist không tồn tại hoặc không có quyền xem

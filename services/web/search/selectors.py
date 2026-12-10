@@ -1,3 +1,4 @@
+# search/selectors.py - Tầng truy vấn tìm kiếm bài hát, nghệ sĩ, playlist, album, người dùng và tìm kiếm tổng hợp
 import math
 from django.db.models import Q
 from music.models import Song, Album

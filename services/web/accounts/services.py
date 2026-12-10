@@ -1,3 +1,4 @@
+# accounts/services.py - Tầng ghi nghiệp vụ tài khoản (đăng ký, đăng nhập, cập nhật hồ sơ, đổi mật khẩu, block, xác minh nghệ sĩ)
 """
 accounts/services.py
 
@@ -86,16 +87,20 @@ def login_user(request, data: dict) -> User:
         AccountInactive: nếu tài khoản bị khóa
     """
 
-    # Lấy user theo email
+    # Lấy user theo email và luôn kiểm tra mật khẩu trước khi phân biệt trạng thái inactive
     user = get_user_by_email(data['email'])
     if user is None:
-        # Vẫn chạy authenticate() để tránh timing attack
+        # Chạy check_password giả để cân bằng thời gian phản hồi, tránh lộ email tồn tại
+        User().check_password(data['password'])
         raise AuthenticationError('Email hoặc mật khẩu không đúng')
-    
+
+    if not user.check_password(data['password']):
+        raise AuthenticationError('Email hoặc mật khẩu không đúng')
+
     if not user.is_active:
         raise AccountInactive()
-    
-    # Xác thực password
+
+    # Xác thực qua Django backend
     authenticate_user = authenticate(
         request,
         username=data['email'],
@@ -214,12 +219,46 @@ def update_notifications(user: User, data: dict) -> User:
         user.save(update_fields=updated_fields)
     return user
 
+def revoke_user_sessions(user_id, exclude_session_key: str | None = None) -> int:
+    """
+    Thu hồi (xóa khỏi django_session) các phiên đăng nhập còn hạn của user.
+
+    Args:
+        user_id:             ID (UUID/str) của tài khoản cần thu hồi phiên.
+        exclude_session_key: Giữ lại session hiện tại (nếu có) khi user tự đổi mật khẩu.
+
+    Returns:
+        Số bản ghi session đã xóa.
+    """
+    from django.contrib.sessions.models import Session
+
+    target_uid = str(user_id)
+    keys_to_delete = []
+    active_sessions = Session.objects.filter(expire_date__gte=timezone.now())
+    if exclude_session_key:
+        active_sessions = active_sessions.exclude(session_key=exclude_session_key)
+
+    for session in active_sessions.iterator(chunk_size=500):
+        try:
+            decoded = session.get_decoded()
+        except Exception:
+            continue
+        if str(decoded.get('_auth_user_id', '')) == target_uid:
+            keys_to_delete.append(session.session_key)
+
+    if not keys_to_delete:
+        return 0
+
+    deleted_count, _ = Session.objects.filter(session_key__in=keys_to_delete).delete()
+    return deleted_count
+
+
 def change_password(request, user: User, data: dict) -> None:
     """
     Đổi mật khẩu khi đã đăng nhập.
 
-    Django tự động update session hash sau khi đổi mật khẩu
-    (tránh logout toàn bộ thiết bị khác nếu dùng update_session_auth_hash).
+    Giữ phiên hiện tại hợp lệ (update_session_auth_hash) và thu hồi toàn bộ
+    phiên đăng nhập trên các thiết bị/trình duyệt khác.
 
     Args:
         request: Django HttpRequest (cần để update session)
@@ -240,7 +279,9 @@ def change_password(request, user: User, data: dict) -> None:
 
     # Giữ session hiện tại hợp lệ sau khi đổi mật khẩu
     update_session_auth_hash(request, user)
-    logger.info('Password changed: %s', user.username)
+    current_session_key = getattr(getattr(request, 'session', None), 'session_key', None)
+    revoked_count = revoke_user_sessions(user.id, exclude_session_key=current_session_key)
+    logger.info('Password changed: %s (revoked %d other session(s))', user.username, revoked_count)
 
 # Block management
 def toggle_block(blocker: User, blocked_id) -> dict:
@@ -425,8 +466,13 @@ def request_password_reset(data: dict) -> None:
         return
 
     reset_token = PasswordResetToken.generate_for(user)
-    frontend_url = getattr(settings, 'FRONTEND_URL', 'http://localhost:8000')
-    reset_link = f'{frontend_url}/auth/reset-password/?token={reset_token.token}'
+    raw_token = getattr(reset_token, 'raw_token', None) or reset_token.token
+    raw_frontend = getattr(settings, 'FRONTEND_URL', 'http://localhost:8000') or 'http://localhost:8000'
+    frontend_url = next(
+        (u.strip().rstrip('/') for u in raw_frontend.split(',') if u.strip()),
+        'http://localhost:8000',
+    )
+    reset_link = f'{frontend_url}/auth/reset-password/?token={raw_token}'
 
     subject = 'PlayMood — Đặt lại mật khẩu'
     message = (
@@ -479,6 +525,9 @@ def confirm_password_reset(data: dict) -> None:
     user.set_password(new_password)
     user.save(update_fields=['password'])
 
+    # Thu hồi toàn bộ phiên đang hoạt động để ngăn phiên cũ/kẻ tấn công tiếp tục sử dụng
+    revoked_count = revoke_user_sessions(user.id)
+
     # Xóa token sau khi dùng
     reset_token.delete()
-    logger.info('Password reset successful for user: %s', user.email)
+    logger.info('Password reset successful for user: %s (revoked %d session(s))', user.email, revoked_count)

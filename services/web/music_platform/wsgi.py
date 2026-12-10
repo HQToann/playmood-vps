@@ -1,3 +1,4 @@
+# music_platform/wsgi.py - Entrypoint WSGI để chạy ứng dụng Django qua Gunicorn
 """
 WSGI config for music_platform project.
 

@@ -1,3 +1,4 @@
+# recommendations/validators.py - Kiểm tra query params cho các endpoint gợi ý (for-you, similar, media, mood)
 """
 recommendations/validators.py
 

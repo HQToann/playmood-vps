@@ -1,3 +1,4 @@
+// static/js/playlist.js - Logic hiển thị và quản lý danh sách playlist ở trang Tất cả Playlist
 /**
  * static/js/all_playlists.js
  *

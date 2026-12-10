@@ -1,3 +1,4 @@
+# artists/urls.py - Định tuyến API nghệ sĩ (/api/v1/artists/)
 from django.urls import path
 from artists.views import (
     ArtistListView, 

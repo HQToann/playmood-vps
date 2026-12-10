@@ -1,3 +1,4 @@
+/* static/css/admin_custom.css - Tùy biến giao diện Dark Mode Midnight Blue cho Django Admin */
 /* Cấu hình màu cho Dark Mode để khớp với PlayMood (Midnight Blue) */
 html[data-theme="dark"], html.dark, body.dark, html {
     --bg-base: #121929;

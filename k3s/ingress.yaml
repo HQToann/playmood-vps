@@ -1,3 +1,5 @@
+# k3s/ingress.yaml - Cấu hình Traefik Ingress: định tuyến /ws vào playmood-realtime và / vào playmood-web
+
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:

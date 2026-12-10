@@ -1,3 +1,4 @@
+# music_platform/settings/base.py - Cấu hình Django dùng chung (installed apps, DB, Redis, Kafka, Cloudinary, bảo mật)
 import os
 
 from pathlib import Path
@@ -96,6 +97,7 @@ INSTALLED_APPS = [
 # 4. Middleware
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    'middlewares.security_middleware.ContentSecurityPolicyMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',  # Phục vụ file tĩnh nén
     'corsheaders.middleware.CorsMiddleware',        # Đứng trước CommonMiddleware để xử lý CORS preflight
     'django.contrib.sessions.middleware.SessionMiddleware',
@@ -134,12 +136,12 @@ TEMPLATES = [
 WSGI_APPLICATION = 'music_platform.wsgi.application'
 
 # Kiểm tra độ mạnh của mật khẩu
-# AUTH_PASSWORD_VALIDATORS = [
-#     {'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator',},
-#     {'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator',},
-#     {'NAME': 'django.contrib.auth.password_validation.CommonPasswordValidator',},
-#     {'NAME': 'django.contrib.auth.password_validation.NumericPasswordValidator',},
-# ]
+AUTH_PASSWORD_VALIDATORS = [
+    {'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator'},
+    {'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator'},
+    {'NAME': 'django.contrib.auth.password_validation.CommonPasswordValidator'},
+    {'NAME': 'django.contrib.auth.password_validation.NumericPasswordValidator'},
+]
 
 # 6. Database
 db_name = config('DB_NAME', default=None)
@@ -153,6 +155,8 @@ if db_name:
             'PASSWORD': config('DB_PASSWORD'),
             'HOST': config('DB_HOST'),
             'PORT': config('DB_PORT'),
+            'CONN_MAX_AGE': 60,
+            'CONN_HEALTH_CHECKS': True,
         }
     }
 else:
@@ -164,7 +168,7 @@ else:
         }
     }
 
-# 7. Redis và Channels
+# 7. Redis Cache
 REDIS_URL = config('REDIS_URL', default=None)
 
 if REDIS_URL:
@@ -172,6 +176,10 @@ if REDIS_URL:
         "default": {
             "BACKEND": "django.core.cache.backends.redis.RedisCache",
             "LOCATION": REDIS_URL,
+            "OPTIONS": {
+                "socket_timeout": 0.5,
+                "socket_connect_timeout": 0.5,
+            },
         }
     }
 else:
@@ -184,6 +192,11 @@ else:
 # 8. Kafka Message Broker
 KAFKA_ENABLED = config('KAFKA_ENABLED', cast=bool)
 KAFKA_BOOTSTRAP_SERVERS = config('KAFKA_BOOTSTRAP_SERVERS')
+KAFKA_SECURITY_PROTOCOL = config('KAFKA_SECURITY_PROTOCOL', default='')
+KAFKA_SASL_MECHANISM = config('KAFKA_SASL_MECHANISM', default='PLAIN')
+KAFKA_SASL_USERNAME = config('KAFKA_SASL_USERNAME', default='')
+KAFKA_SASL_PASSWORD = config('KAFKA_SASL_PASSWORD', default='')
+KAFKA_SSL_CA_LOCATION = config('KAFKA_SSL_CA_LOCATION', default='')
 
 # 9. Định dạng và thời gian
 LANGUAGE_CODE = 'vi'
@@ -230,11 +243,32 @@ CSRF_COOKIE_HTTPONLY = False
 CSRF_COOKIE_SAMESITE = 'Lax'
 CSRF_COOKIE_NAME = 'csrftoken'
 
-# 12. Email và Rate Limit
+# Content Security Policy (chống XSS, giới hạn nguồn tải script/style/img/media)
+CSP_POLICY = (
+    "default-src 'self'; "
+    "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; "
+    "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; "
+    "font-src 'self' data: https://cdn.jsdelivr.net https://fonts.gstatic.com; "
+    "img-src 'self' data: blob: https://res.cloudinary.com https://images.unsplash.com https://ui-avatars.com; "
+    "media-src 'self' blob: https://res.cloudinary.com; "
+    "connect-src 'self' ws: wss: https://res.cloudinary.com; "
+    "object-src 'none'; "
+    "base-uri 'self'; "
+    "frame-ancestors 'self'; "
+    "form-action 'self'"
+)
+
+# 12. Email, Rate Limit và Admin Portal
 EMAIL_BACKEND = "anymail.backends.resend.EmailBackend"
 ANYMAIL = {"RESEND_API_KEY": config("RESEND_API_KEY")}
 DEFAULT_FROM_EMAIL = config('DEFAULT_FROM_EMAIL')
 RATELIMIT_ENABLE = config('RATELIMIT_ENABLE', cast=bool)
+RATELIMIT_IP_META_KEY = 'utils.ratelimit_helpers.get_client_ip'
+
+# Bảo mật Django Admin: hỗ trợ tắt hoặc đổi sang đường dẫn bí mật kết hợp Cloudflare Access
+ADMIN_ENABLED = config('ADMIN_ENABLED', default=True, cast=bool)
+_raw_admin_path = config('ADMIN_URL_PATH', default='admin/').strip('/')
+ADMIN_URL_PATH = f'{_raw_admin_path}/' if _raw_admin_path else 'admin/'
 
 # 13. Logging (Đồng bộ với các custom middleware)
 LOGGING = {

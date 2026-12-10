@@ -1,3 +1,4 @@
+# accounts/exceptions.py - Định nghĩa AppException và các ngoại lệ nghiệp vụ dùng chung toàn hệ thống
 """
 accounts/exceptions.py
 

@@ -1,3 +1,4 @@
+# social/urls.py - Định tuyến REST API cho module xã hội và tâm trạng (/api/v1/social/)
 from django.urls import path
 from social.views import (
     FollowToggleView,

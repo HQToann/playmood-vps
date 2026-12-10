@@ -1,3 +1,4 @@
+// static/js/tag_friends.js - Logic tìm và gắn thẻ bạn bè khi đăng bài viết mới
 // === TAG BẠN BÈ FEATURE ===
 // BUG FIX: Khi SPA router chạy lại script này qua fetchAndRun, nó wrap code vào
 // (function(){...})() nên 'var taggedFriends' trở thành biến CỤC BỘ, không accessible

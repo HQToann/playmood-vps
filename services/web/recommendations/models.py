@@ -1,3 +1,4 @@
+# recommendations/models.py - Model RecommendationDismissal lưu bài hát người dùng đánh dấu không quan tâm
 """
 recommendations/models.py
 

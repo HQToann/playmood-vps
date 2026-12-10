@@ -1,3 +1,4 @@
+# music/urls.py - Định tuyến REST API cho module âm nhạc (/api/v1/music/)
 """
 music/urls.py
 

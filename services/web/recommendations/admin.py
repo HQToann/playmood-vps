@@ -1,3 +1,4 @@
+# recommendations/admin.py - Đăng ký giao diện quản trị Django Admin cho RecommendationDismissal
 """recommendations/admin.py"""
 from django.contrib import admin
 from django.contrib.admin import ModelAdmin

@@ -1,8 +1,9 @@
+# social/services.py - Tầng ghi nghiệp vụ theo dõi/chấp nhận lời mời, cập nhật mood và ghi nhận hoạt động bạn bè
 import logging
 from accounts.models import User
 from music.models import Song
 from social.models import Follow, FollowRequest, Mood, FriendActivity, MoodTheme, MoodType
-from social.selectors import is_following, get_my_mood
+from social.selectors import is_following
 from social.exceptions import CannotFollowSelf, FollowTargetNotFound, BlockedFollowError
 from accounts.exceptions import NotFound
 from accounts.selectors import is_blocked
@@ -38,8 +39,7 @@ def toggle_follow(follower: User, following_id) -> dict:
     if is_blocked(viewer_id=follower.id, target_id=following.id):
         raise BlockedFollowError()
 
-    # ── Trường hợp TARGET là Nghệ sĩ: Follow 1 chiều ──────────────────────
-    # ── Trường hợp TARGET là Nghệ sĩ: Follow 1 chiều ──────────────────────
+    # Trường hợp TARGET là Nghệ sĩ: Follow 1 chiều
     if following.role == User.ROLE_ARTIST:
         follow_obj, created = Follow.objects.get_or_create(
             follower=follower, following=following
@@ -51,19 +51,11 @@ def toggle_follow(follower: User, following_id) -> dict:
             action = 'unfollowed'
         else:
             action = 'followed'
-            # Gửi thông báo "X đã theo dõi bạn"
+            # Gửi 1 thông báo duy nhất qua create_notification (lưu DB + đẩy Redis on_commit),
+            # không bắn thêm Kafka user.followed để tránh worker gửi trùng thông báo thứ 2
             _send_follow_notification(sender=follower, recipient=following)
 
-            publish_event(
-                TOPIC_USER_FOLLOWED,
-                key=str(follower.id),
-                payload={
-                    "follower_id": str(follower.id),
-                    "following_id": str(following.id),
-                }
-            )
-
-    # ── Trường hợp TARGET là Người dùng thường: Follow Request ─────────────
+    # Trường hợp TARGET là Người dùng thường: Follow Request
     else:
         already_following = Follow.objects.filter(
             follower=follower, following=following
@@ -156,10 +148,7 @@ def cancel_follow_request(sender: User, request_id: str) -> None:
     except FollowRequest.DoesNotExist:
         raise NotFound("Yêu cầu kết bạn không tồn tại hoặc đã được xử lý.")
 
-
-# ─────────────────────────────────────────────
 # NOTIFICATION HELPERS (nội bộ, không gọi từ ngoài)
-# ─────────────────────────────────────────────
 
 def _send_follow_notification(sender: User, recipient: User):
     """Gửi thông báo 'X đã theo dõi bạn' (dùng cho follow 1 chiều - Artist)."""
@@ -207,10 +196,7 @@ def _delete_follow_request_notification(sender: User, recipient: User):
     except Exception as e:
         logger.debug('Failed to delete follow request notification: %s', e)
 
-
-# ─────────────────────────────────────────────
 # MOOD
-# ─────────────────────────────────────────────
 
 def set_mood(user: User, data: dict) -> Mood:
     """
@@ -280,10 +266,7 @@ def delete_mood(user: User) -> None:
     Mood.objects.filter(user=user).delete()
     logger.info('Mood deleted: user=%s', user.username)
 
-
-# ─────────────────────────────────────────────
 # FRIEND ACTIVITY
-# ─────────────────────────────────────────────
 
 def create_friend_activity(user, activity_type: str, song=None,
                            extra_text: str = '') -> FriendActivity:

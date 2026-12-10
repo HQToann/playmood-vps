@@ -1,3 +1,4 @@
+# accounts/admin.py - Đăng ký giao diện quản trị Django Admin cho User, ArtistVerification và BlockList
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 from django.contrib.admin import ModelAdmin

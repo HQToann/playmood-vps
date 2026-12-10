@@ -1,3 +1,4 @@
+# services/realtime/.dockerignore - Loại bỏ file không cần thiết khi build Docker image realtime
 .git
 .gitignore
 __pycache__/

@@ -1,3 +1,4 @@
+# notifications/apps.py - Khai báo cấu hình ứng dụng Django cho app notifications
 from django.apps import AppConfig
 
 

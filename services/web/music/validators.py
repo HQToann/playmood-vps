@@ -1,3 +1,4 @@
+# music/validators.py - Kiểm tra dữ liệu đầu vào cho thể loại, tạo/sửa bài hát, đánh giá, bình luận, báo cáo và lọc danh sách
 import uuid
 from music_platform.sanitize import sanitize_text
 from accounts.exceptions import ValidationError

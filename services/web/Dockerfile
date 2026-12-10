@@ -1,31 +1,39 @@
-# 1. Base Image
+# services/web/Dockerfile - Multi-stage Docker image cho ứng dụng Django web (bỏ gcc khỏi runtime, non-root user, cổng 8000)
+# 1. Stage Builder: biên dịch dependencies vào /install
+FROM python:3.11-slim AS builder
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    gcc \
+    libpq-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /build
+COPY requirements.txt .
+RUN pip install --no-cache-dir --upgrade pip && \
+    pip install --no-cache-dir --prefix=/install -r requirements.txt
+
+# 2. Stage Runtime: image gọn, không chứa trình biên dịch gcc
 FROM python:3.11-slim
 
-# 2. Cấu hình biến môi trường hệ thống của Python
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PORT=8000
 
-# 3. Cài đặc các thư viện hệ thống cần thiết (gcc, libpq-dev cho psycopg2, curl cho health check)
+# Chỉ cài thư viện runtime cần thiết (libpq5 cho psycopg2, curl cho health check)
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    gcc \
-    libpq-dev \
+    libpq5 \
     curl \
-    && rm -rf /var/lib/apt/lists*
+    && rm -rf /var/lib/apt/lists/*
 
-# 4. Thiết lập thư mục làm việc trong container
 WORKDIR /app
 
-# 5. Tận dụng Docker Cache: Copy requirements và cài đặc thư viện Python trước
-COPY requirements.txt .
-RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir -r requirements.txt
-
-# 6. Copy toàn bộ mã nguồn vào container
+COPY --from=builder /install /usr/local
 COPY . .
 
-# 7. Chạy collectstatic lúc build với Dummy Environment Variables
-# (giúp Pod khởi động ngay lập tức mà không phải tốn thời gian gom file tĩnh lúc runtime)
+# Chạy collectstatic lúc build với Dummy Environment Variables
 RUN SECRET_KEY="build-time-dummy-secret-key-not-for-production" \
     DEBUG="False" \
     ALLOWED_HOSTS="*" \
@@ -41,17 +49,14 @@ RUN SECRET_KEY="build-time-dummy-secret-key-not-for-production" \
     RATELIMIT_ENABLE="False" \
     python manage.py collectstatic --noinput
 
-# 8. Tạo Non-Root User (appuser) để đảm bảo an toàn bảo mật trên Kubernets
+# Tạo Non-Root User (appuser) để đảm bảo an toàn bảo mật trên Kubernetes
 RUN addgroup --system --gid 1001 appgroup && \
     adduser --system --uid 1001 --ingroup appgroup --no-create-home appuser && \
     chown -R appuser:appgroup /app && \
     chmod +x /app/entrypoint.sh
 
-# 9. Chuyển sang user bảo mật
 USER appuser
 
-# 10. Expose cổng HTTP
 EXPOSE 8000
 
-# 11. Khởi chạy thông quan entrypoint script
 ENTRYPOINT [ "/app/entrypoint.sh" ]

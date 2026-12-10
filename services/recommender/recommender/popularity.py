@@ -1,3 +1,5 @@
+# recommender/popularity.py - Mô hình gợi ý theo độ phổ biến (user_count, log_play_count, play_count) làm baseline và fallback cho user mới
+
 from typing import Dict, List, Optional
 
 import numpy as np

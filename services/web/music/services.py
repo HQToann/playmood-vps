@@ -1,7 +1,10 @@
+# music/services.py - Tầng ghi nghiệp vụ bài hát, album, thể loại, lượt nghe (Kafka), like, rating, bình luận và báo cáo
 import logging
-import uuid as uuid_lib
 
 from datetime import timedelta
+import threading
+from django.core.cache import cache
+from django.db import close_old_connections, connection, transaction
 from django.db.models import F
 from django.utils import timezone
 
@@ -25,12 +28,7 @@ from music.models import (
     ListenHistory,
     Report,
 )
-from music.selectors import (
-    get_genre_by_id,
-    get_song_by_id,
-    get_comment_by_id,
-    get_report_by_id,
-)
+from music.selectors import get_genre_by_id
 from music.exceptions import (
     NotSongOwner,
     SongAlreadyPublished,
@@ -39,11 +37,7 @@ from music.exceptions import (
     NotCommentOwner,
     InvalidParentComment,
 )
-from accounts.exceptions import (
-    ValidationError,
-    NotFound,
-    PermissionDenied,
-)
+from accounts.exceptions import ValidationError
 from accounts.selectors import is_blocked
 
 logger = logging.getLogger(__name__)
@@ -184,51 +178,76 @@ def publish_song(song: Song, artist) -> Song:
 
     if str(song.artist_id) != str(artist.id):
         raise NotSongOwner()
-    
+
     if song.hidden_by_admin:
         raise AdminHiddenSongCannotBePublished()
-    
+
     if song.status not in [Song.STATUS_DRAFT, Song.STATUS_HIDDEN]:
         raise SongAlreadyPublished()
-    
-    song.status = Song.STATUS_PUBLISHED
-    if not song.released_at:
-        song.released_at = timezone.now()
-    song.save()
-    
-    # Gửi thông báo cho người theo dõi bằng bulk_create để tránh timeout
-    from notifications.services import create_notification
-    from notifications.models import Notification
 
-    followers = artist.followers.select_related('follower').all()
-    notifications_to_create = [
-        Notification(
-            recipient=follow.follower,
-            notif_type=Notification.TYPE_NEW_SONG,
-            message=f"{artist.get_display_name()} vừa ra mắt bài hát mới: {song.title}",
-            sender=artist,
-            target_type=Notification.TARGET_SONG,
-            target_id=song.id
-        )
-        for follow in followers
-    ]
-    if notifications_to_create:
-        Notification.objects.bulk_create(notifications_to_create, ignore_conflicts=True)
+    with transaction.atomic():
+        song.status = Song.STATUS_PUBLISHED
+        if not song.released_at:
+            song.released_at = timezone.now()
+        song.save()
+
+        song_id_str = str(song.id)
+        song_title = song.title
+        artist_id = artist.id
+        artist_name = artist.get_display_name()
+        genre_id_str = str(song.genre_id) if song.genre_id else None
+
+        def _fanout_notifications_and_event():
+            def _run_fanout():
+                from notifications.models import Notification
+                try:
+                    follower_ids = artist.followers.values_list('follower_id', flat=True).iterator(chunk_size=1000)
+                    batch = []
+                    msg = f"{artist_name} vừa ra mắt bài hát mới: {song_title}"
+                    for fid in follower_ids:
+                        batch.append(
+                            Notification(
+                                recipient_id=fid,
+                                notif_type=Notification.TYPE_NEW_SONG,
+                                message=msg,
+                                sender_id=artist_id,
+                                target_type=Notification.TARGET_SONG,
+                                target_id=song.id,
+                            )
+                        )
+                        if len(batch) >= 1000:
+                            Notification.objects.bulk_create(batch, batch_size=1000, ignore_conflicts=True)
+                            batch.clear()
+                    if batch:
+                        Notification.objects.bulk_create(batch, batch_size=1000, ignore_conflicts=True)
+                except Exception as exc:
+                    logger.warning('Bulk notification creation failed for song %s: %s', song_id_str, exc)
+                finally:
+                    if connection.vendor == 'postgresql':
+                        close_old_connections()
+
+            # Trên PostgreSQL chạy nền ngoài luồng HTTP để không chặn request;
+            # trên SQLite (unit test) chạy trực tiếp để tránh lỗi khóa DB in-memory
+            if connection.vendor == 'postgresql':
+                threading.Thread(target=_run_fanout, daemon=True).start()
+            else:
+                _run_fanout()
+
+            # Bắn event sang Kafka (VM4) để Realtime worker phát WS song song và VM2 cập nhật bài hát mới
+            publish_event(
+                TOPIC_SONG_PUBLISHED,
+                key=song_id_str,
+                payload={
+                    "song_id": song_id_str,
+                    "artist_id": str(artist_id),
+                    "genre_id": genre_id_str,
+                    "title": song_title,
+                },
+            )
+
+        transaction.on_commit(_fanout_notifications_and_event)
 
     logger.info('Song published: %s', song.title)
-
-    # Bắn event sang Kafka (VM4) để VM2 cập nhật bài hát mới vào hệ thống gợi ý
-    publish_event(
-        TOPIC_SONG_PUBLISHED,
-        key=str(song.id),
-        payload={
-            "song_id": str(song.id),
-            "artist_id": str(artist.id),
-            "genre_id": str(song.genre_id) if song.genre_id else None,
-            "title": song.title,
-        }
-    )
-
     return song
 
 
@@ -263,41 +282,57 @@ def admin_toggle_trending(song: Song) -> Song:
 #atomic F() increment
 #deup 5 phút
 #return: play_count hiện tại (sau khi tăng hợp lệ)
-def record_play(user, song: Song) -> int:
+def record_play(user, song: Song, dedup_key: str | None = None) -> int:
     user_is_auth = getattr(user, 'is_authenticated', False) and getattr(user, 'id', None)
     if user_is_auth:
-        # Kiểm tra đã nghe trong 5 phút chưa để tránh tính trùng
         cutoff = timezone.now() - timedelta(minutes=5)
-        already_played = ListenHistory.objects.filter(
-            user=user,
-            song=song,
-            listened_at__gte=cutoff,
-        ).exists()
-        if not already_played:
-            Song.objects.filter(id=song.id).update(play_count=F('play_count') + 1)
-            
-            if user_is_auth:
-                publish_event(
-                    TOPIC_SONG_PLAYED,
-                    key=str(user.id),
-                    payload={
-                        "user_id": str(user.id),
-                        "song_id": str(song.id),
-                        "artist_id": str(song.artist_id),
-                        "genre_id": str(song.genre_id) if song.genre_id else None,
-                    }
+        with transaction.atomic():
+            # Khóa theo cặp (user, song) trên PostgreSQL để tránh race condition tạo trùng ListenHistory
+            if connection.vendor == 'postgresql':
+                with connection.cursor() as cur:
+                    cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s));", [f"play:{user.id}:{song.id}"])
+
+            already_played = ListenHistory.objects.filter(
+                user=user,
+                song=song,
+                listened_at__gte=cutoff,
+            ).exists()
+            if not already_played:
+                # Ghi ListenHistory trước khi tăng play_count trong cùng transaction
+                ListenHistory.objects.create(user=user, song=song)
+                Song.objects.filter(id=song.id).update(play_count=F('play_count') + 1)
+
+                kafka_payload = {
+                    "user_id": str(user.id),
+                    "song_id": str(song.id),
+                    "artist_id": str(song.artist_id),
+                    "genre_id": str(song.genre_id) if song.genre_id else None,
+                }
+                transaction.on_commit(
+                    lambda: publish_event(
+                        TOPIC_SONG_PLAYED,
+                        key=str(user.id),
+                        payload=kafka_payload,
+                    )
                 )
 
-            ListenHistory.objects.create(user=user, song=song)
-
-            try:
-                from social.services import create_friend_activity
-                create_friend_activity(user=user, activity_type='playing', song=song)
-            except Exception as e:
-                logger.debug('FriendActivity log skipped: %s', e)
+                try:
+                    from social.services import create_friend_activity
+                    create_friend_activity(user=user, activity_type='playing', song=song)
+                except Exception as e:
+                    logger.debug('FriendActivity log skipped: %s', e)
     else:
-        # Người dùng chưa đăng nhập: vẫn tăng play_count, không ghi lịch sử
-        Song.objects.filter(id=song.id).update(play_count=F('play_count') + 1)
+        # Chống spam tăng play_count cho người dùng chưa đăng nhập bằng cooldown 5 phút theo key
+        anon_key = f"anon_play:{song.id}:{dedup_key or 'anon'}"
+        should_count = True
+        try:
+            should_count = bool(cache.add(anon_key, 1, timeout=300))
+        except Exception as exc:
+            logger.warning('Anon play throttle cache error, skipping increment: %s', exc)
+            should_count = False
+        if should_count:
+            with transaction.atomic():
+                Song.objects.filter(id=song.id).update(play_count=F('play_count') + 1)
 
     # Lấy play_count mới nhất từ DB
     song.refresh_from_db(fields=['play_count'])
@@ -321,16 +356,19 @@ def toggle_like(user, song: Song) -> dict:
         action = 'unliked'
     else:
         action = 'liked'
-        publish_event(
-            TOPIC_SONG_LIKED,
-            key=str(user.id),
-            payload={
-                "user_id": str(user.id),
-                "song_id": str(song.id),
-                "artist_id": str(song.artist_id),
-            }
-        )
-    
+
+    # Phát tín hiệu cho cả liked & unliked để Recommender tính lại tương tác từ bảng nguồn
+    publish_event(
+        TOPIC_SONG_LIKED,
+        key=str(user.id),
+        payload={
+            "user_id": str(user.id),
+            "song_id": str(song.id),
+            "artist_id": str(song.artist_id),
+            "action": action,
+        }
+    )
+
     like_count = Like.objects.filter(song=song).count()
     return {
         'action': action,

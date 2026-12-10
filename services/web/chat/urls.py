@@ -1,3 +1,4 @@
+# chat/urls.py - Định tuyến REST API cho module chat (/api/v1/chat/)
 from django.urls import path
 from . import views
 

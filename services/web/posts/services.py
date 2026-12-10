@@ -1,5 +1,7 @@
+# posts/services.py - Tầng ghi nghiệp vụ tạo bài viết, thả reaction và bình luận
 from django.db import transaction
 from accounts.models import User
+from music_platform.realtime_bus import publish_room_on_commit
 from .models import Post, PostMedia, PostReaction, Comment
 from .exceptions import PostNotFound
 from .validators import validate_post_creation, validate_reaction_type
@@ -40,63 +42,57 @@ def toggle_reaction(user: User, post_id: str, reaction_type: str) -> dict:
         raise PostNotFound()
         
     validate_reaction_type(reaction_type)
-    
-    # Tìm xem User đã thả cảm xúc bài này chưa
-    reaction = PostReaction.objects.filter(post=post, user=user).first()
-    
-    if not reaction:
-        # 1. Chưa thả -> Tạo mới
-        PostReaction.objects.create(post=post, user=user, reaction_type=reaction_type)
-        if post.author != user:
-            create_notification(
-                recipient=post.author,
-                sender=user,
-                notif_type=Notification.TYPE_LIKE,
-                target_type=Notification.TARGET_USER,
-                target_id=post.author.id,
-                message=f"{user.get_display_name()} đã bày tỏ cảm xúc về bài viết của bạn."
-            )
-        action_res = {"action": "added", "reaction": reaction_type}
-    
-    elif reaction.reaction_type == reaction_type:
-        # 2. Đã thả cùng icon đó -> Xóa (Unlike)
-        reaction.delete()
-        action_res = {"action": "removed", "reaction": None}
-        
-    else:
-        # 3. Đã thả nhưng chọn icon khác -> Cập nhật
-        reaction.reaction_type = reaction_type
-        reaction.save()
-        action_res = {"action": "updated", "reaction": reaction_type}
 
-    # Bắn WebSocket cập nhật số đếm cho bảng tin
-    from channels.layers import get_channel_layer
-    from asgiref.sync import async_to_sync
-    channel_layer = get_channel_layer()
-    if channel_layer:
-        # Refresh post để lấy dữ liệu mới nhất, tránh stale cache
+    with transaction.atomic():
+        # Tìm xem User đã thả cảm xúc bài này chưa
+        reaction = PostReaction.objects.filter(post=post, user=user).first()
+
+        if not reaction:
+            # 1. Chưa thả -> Tạo mới
+            PostReaction.objects.create(post=post, user=user, reaction_type=reaction_type)
+            if post.author != user:
+                create_notification(
+                    recipient=post.author,
+                    sender=user,
+                    notif_type=Notification.TYPE_LIKE,
+                    target_type=Notification.TARGET_USER,
+                    target_id=post.author.id,
+                    message=f"{user.get_display_name()} đã bày tỏ cảm xúc về bài viết của bạn."
+                )
+            action_res = {"action": "added", "reaction": reaction_type}
+
+        elif reaction.reaction_type == reaction_type:
+            # 2. Đã thả cùng icon đó -> Xóa (Unlike)
+            reaction.delete()
+            action_res = {"action": "removed", "reaction": None}
+
+        else:
+            # 3. Đã thả nhưng chọn icon khác -> Cập nhật
+            reaction.reaction_type = reaction_type
+            reaction.save()
+            action_res = {"action": "updated", "reaction": reaction_type}
+
+        # Lấy thống kê reaction mới nhất sau khi cập nhật trong transaction
         post.refresh_from_db()
         reaction_counts = {}
-
         for r in post.reactions.all():
             reaction_counts[r.reaction_type] = reaction_counts.get(r.reaction_type, 0) + 1
-        
+
         top_reaction_types = [
             k for k, v in sorted(reaction_counts.items(), key=lambda item: item[1], reverse=True)
         ][:3]
-        
-        async_to_sync(channel_layer.group_send)(
+
+        publish_room_on_commit(
             'live_feed',
             {
-                'type': 'feed_message',
-                'message_type': 'reaction_update',
+                'type': 'reaction_update',
                 'data': {
                     'post_id': str(post.id),
                     'reactions_count': sum(reaction_counts.values()),
                     'top_reactions': top_reaction_types,
-                    # current_user_reaction không gửi vì nó phụ thuộc vào mỗi người
-                }
-            }
+                    # current_user_reaction không gửi vì phụ thuộc vào từng người
+                },
+            },
         )
 
     return action_res
@@ -118,41 +114,37 @@ def create_comment(user: User, post_id: str, content: str, parent_id: str = None
         except Comment.DoesNotExist:
             pass # Nếu truyền parent_id bậy, ta cứ cho thành bình luận gốc
             
-    comment = Comment.objects.create(
-        post=post,
-        author=user,
-        content=content,
-        parent=parent_comment
-    )
-
-    # Gửi thông báo cho tác giả bài viết
-    if post.author != user:
-        create_notification(
-            recipient=post.author,
-            sender=user,
-            notif_type=Notification.TYPE_COMMENT,
-            target_type=Notification.TARGET_USER,
-            target_id=post.author.id,
-            message=f"{user.get_display_name()} đã bình luận bài viết của bạn: '{content[:20]}...'"
+    with transaction.atomic():
+        comment = Comment.objects.create(
+            post=post,
+            author=user,
+            content=content,
+            parent=parent_comment
         )
 
-    # Nếu đây là phản hồi (reply), gửi thông báo cho người được phản hồi
-    if parent_comment and parent_comment.author != user:
-        create_notification(
-            recipient=parent_comment.author,
-            sender=user,
-            notif_type=Notification.TYPE_REPLY,
-            target_type=Notification.TARGET_USER,
-            target_id=parent_comment.author.id,
-            message=f"{user.get_display_name()} đã trả lời bình luận của bạn."
-        )
+        # Gửi thông báo cho tác giả bài viết
+        if post.author != user:
+            create_notification(
+                recipient=post.author,
+                sender=user,
+                notif_type=Notification.TYPE_COMMENT,
+                target_type=Notification.TARGET_USER,
+                target_id=post.author.id,
+                message=f"{user.get_display_name()} đã bình luận bài viết của bạn: '{content[:20]}...'"
+            )
 
-    # Bắn comment mới lên Live Feed WebSocket
-    from channels.layers import get_channel_layer
-    from asgiref.sync import async_to_sync
-    channel_layer = get_channel_layer()
-    if channel_layer:
-        # Chuẩn bị dữ liệu comment
+        # Nếu đây là phản hồi (reply), gửi thông báo cho người được phản hồi
+        if parent_comment and parent_comment.author != user:
+            create_notification(
+                recipient=parent_comment.author,
+                sender=user,
+                notif_type=Notification.TYPE_REPLY,
+                target_type=Notification.TARGET_USER,
+                target_id=parent_comment.author.id,
+                message=f"{user.get_display_name()} đã trả lời bình luận của bạn."
+            )
+
+        # Bắn comment mới lên Live Feed WebSocket sau khi transaction commit
         song_obj = getattr(post, 'song', getattr(post, 'shared_song', None))
         song_id_val = getattr(post, 'song_id', getattr(post, 'shared_song_id', None))
         c_data = {
@@ -172,14 +164,13 @@ def create_comment(user: User, post_id: str, content: str, parent_id: str = None
             'top_reactions': [],
             'current_user_reaction': None
         }
-        
-        async_to_sync(channel_layer.group_send)(
+
+        publish_room_on_commit(
             'live_feed',
             {
-                'type': 'feed_message',
-                'message_type': 'new_comment',
-                'data': c_data
-            }
+                'type': 'new_comment',
+                'data': c_data,
+            },
         )
 
     return comment

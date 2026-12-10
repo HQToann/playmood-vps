@@ -1,3 +1,4 @@
+# music/tests.py - Unit tests cho models và validators của app music
 """
 music/tests.py
 ==============
@@ -23,7 +24,7 @@ from django.utils import timezone
 
 from accounts.models import User, BlockList
 from music.models import (
-    Genre, Song, Like, Rating, Comment, CommentLike, ListenHistory, Report,
+    Genre, Song, Like, Rating, Comment, ListenHistory, Report,
 )
 from music.validators import (
     validate_genre, validate_song_create, validate_song_update,
@@ -1432,3 +1433,89 @@ class EndToEndMusicFlowTest(TestCase):
 
         r10 = self.client.get('/api/v1/music/me/history/')
         self.assertEqual(len(r10.json()['data']['items']), 1)
+
+
+class SongPlayRateLimitTest(TestCase):
+
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+        self.client = Client(enforce_csrf_checks=False)
+        self.artist = make_user('rlartist', 'rlartist@test.com', role='artist')
+        self.genre = make_genre('Indie')
+        self.user = make_user('rluser', 'rluser@test.com')
+        with patch('cloudinary.uploader.upload', return_value={'public_id': 'songs/test', 'format': 'mp3', 'version': 1}):
+            self.song = make_song(self.artist, self.genre, status=Song.STATUS_PUBLISHED)
+
+    def tearDown(self):
+        from django.core.cache import cache
+        cache.clear()
+
+    def test_song_play_ratelimit_returns_429(self):
+        from django.test import override_settings
+
+        self.client.force_login(self.user)
+        with override_settings(RATELIMIT_ENABLE=True):
+            for _ in range(30):
+                res = self.client.post(f'/api/v1/music/songs/{self.song.id}/play/')
+                self.assertEqual(res.status_code, 200)
+
+            blocked = self.client.post(f'/api/v1/music/songs/{self.song.id}/play/')
+            self.assertEqual(blocked.status_code, 429)
+            self.assertEqual(blocked.json()['error']['code'], 'RATE_LIMITED')
+
+    def test_toggle_like_emits_kafka_signal_for_both_liked_and_unliked(self):
+        from music.services import toggle_like
+        from music_platform.realtime_bus import TOPIC_SONG_LIKED
+
+        with patch('music.services.publish_event') as mock_pub:
+            res1 = toggle_like(self.user, self.song)
+            res2 = toggle_like(self.user, self.song)
+
+        self.assertEqual(res1['action'], 'liked')
+        self.assertEqual(res2['action'], 'unliked')
+        self.assertEqual(mock_pub.call_count, 2)
+        self.assertEqual(mock_pub.call_args_list[0].args[0], TOPIC_SONG_LIKED)
+        self.assertEqual(mock_pub.call_args_list[0].kwargs['payload']['action'], 'liked')
+        self.assertEqual(mock_pub.call_args_list[1].args[0], TOPIC_SONG_LIKED)
+        self.assertEqual(mock_pub.call_args_list[1].kwargs['payload']['action'], 'unliked')
+
+    def test_record_play_atomic_rollback_and_anon_throttle(self):
+        from music.services import record_play
+        from music.models import ListenHistory
+
+        # 1. Nếu update play_count thất bại, ListenHistory phải rollback cùng transaction
+        with patch.object(Song.objects, 'filter', side_effect=RuntimeError('DB write failed')):
+            with self.assertRaises(RuntimeError):
+                record_play(self.user, self.song)
+        self.assertEqual(ListenHistory.objects.filter(user=self.user, song=self.song).count(), 0)
+        self.song.refresh_from_db()
+        self.assertEqual(self.song.play_count, 0)
+
+        # 2. User ẩn danh chỉ tăng tối đa 1 lần trong 5 phút cho cùng dedup_key
+        c1 = record_play(None, self.song, dedup_key='anon-ip-1')
+        c2 = record_play(None, self.song, dedup_key='anon-ip-1')
+        self.assertEqual(c1, 1)
+        self.assertEqual(c2, 1)
+
+    def test_publish_song_bulk_creates_notifications_and_emits_kafka_on_commit(self):
+        from social.models import Follow
+        from notifications.models import Notification
+        from music.services import publish_song
+        from music_platform.realtime_bus import TOPIC_SONG_PUBLISHED
+
+        Follow.objects.create(follower=self.user, following=self.artist)
+        with patch('cloudinary.uploader.upload', return_value={'public_id': 'songs/pub', 'format': 'mp3', 'version': 1}):
+            draft = make_song(self.artist, self.genre, status=Song.STATUS_DRAFT)
+
+        with patch('music.services.publish_event') as mock_kafka, \
+             self.captureOnCommitCallbacks(execute=True):
+            published = publish_song(draft, self.artist)
+
+        self.assertEqual(published.status, Song.STATUS_PUBLISHED)
+        self.assertEqual(
+            Notification.objects.filter(recipient=self.user, notif_type=Notification.TYPE_NEW_SONG, target_id=draft.id).count(),
+            1,
+        )
+        mock_kafka.assert_called_once()
+        self.assertEqual(mock_kafka.call_args.args[0], TOPIC_SONG_PUBLISHED)

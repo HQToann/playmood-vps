@@ -1,3 +1,4 @@
+// static/js/home.js - Logic tải dữ liệu trang chủ (bài hát gợi ý, trending, bảng xếp hạng, nghệ sĩ, mood)
 document.addEventListener('DOMContentLoaded', function() {
     var DEFAULT_COVER = 'https://images.unsplash.com/photo-1493225457124-a1a2a5f5f924?ixlib=rb-4.0.3&auto=format&fit=crop&w=300&q=80';
     var DEFAULT_AVATAR = 'https://images.unsplash.com/photo-1570295999919-56ceb5ecca61?ixlib=rb-4.0.3&auto=format&fit=crop&w=200&q=80';

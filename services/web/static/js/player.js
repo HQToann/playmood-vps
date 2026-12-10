@@ -1,3 +1,4 @@
+// static/js/player.js - Trình phát nhạc toàn cục (Audio singleton, hàng đợi phát, ghi nhận lượt nghe)
 // static/js/player.js
 // window.globalAudio được tạo một lần duy nhất để âm thanh không bị ngắt khi navigate
 window.globalAudio = window.globalAudio || new Audio();

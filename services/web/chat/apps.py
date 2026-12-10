@@ -1,3 +1,4 @@
+# chat/apps.py - Khai báo cấu hình ứng dụng Django cho app chat
 from django.apps import AppConfig
 
 

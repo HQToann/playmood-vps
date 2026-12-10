@@ -1,3 +1,4 @@
+# chat/exceptions.py - Custom exceptions cho nghiệp vụ chat (ChatException, NotFriendsError, ConversationNotFoundError)
 from accounts.exceptions import AppException
 
 class ChatException(AppException):

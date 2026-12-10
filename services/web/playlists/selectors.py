@@ -1,3 +1,4 @@
+# playlists/selectors.py - Tầng đọc dữ liệu danh sách phát cá nhân/công khai và bài hát trong playlist
 """
 playlists/selectors.py
 
@@ -10,7 +11,6 @@ Quy ước :
 """
 
 import math
-from django.db.models import Q
 
 from playlists.models import Playlist, PlaylistSong
 from playlists.exceptions import PlaylistNotFound, SongNotInPlaylist

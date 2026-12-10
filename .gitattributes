@@ -1,3 +1,5 @@
+#   Quy tắt chuẩn hoá line ending / thuộc tính file Git
+
 * text=auto
 *.sh text eol=lf
 Dockerfile text eol=lf

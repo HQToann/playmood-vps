@@ -1,3 +1,5 @@
+# Kiểm thử + pip-audit, sau đó build Docker image playmood-realtime theo commit SHA, import vào K3s containerd và rollout deployment trên vm1
+
 name: Deploy realtime
 
 on:
@@ -17,13 +19,51 @@ concurrency:
 env:
   NS: playmood
   DEPLOY: playmood-realtime
+  IMAGE_REPO: playmood-realtime
+  IMAGE_TAG: ${{ github.sha }}
 
 jobs:
+  test:
+    runs-on: [self-hosted, vm1]
+    timeout-minutes: 15
+    steps:
+      - name: 1. Checkout mã nguồn realtime
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            services/realtime
+          sparse-checkout-cone-mode: true
+
+      - name: 2. Kiểm tra Dockerfile Realtime
+        id: code
+        run: |
+          if [ -f services/realtime/Dockerfile ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "Chưa có services/realtime/Dockerfile, bỏ qua test/deploy."
+          fi
+
+      - name: 3. Chạy pip-audit & unit tests Realtime (chặn deploy nếu lỗi)
+        if: steps.code.outputs.ready == 'true'
+        run: |
+          docker run --rm \
+            -v "$PWD/services/realtime:/app" \
+            -w /app \
+            python:3.11-slim sh -c '
+              set -e
+              pip install --no-cache-dir -r requirements.txt pip-audit
+              pip-audit -r requirements.txt
+              python -m compileall -q realtime_service
+              python -m unittest discover -s tests -v
+            '
+
   deploy:
+    needs: test
     runs-on: [self-hosted, vm1]
     timeout-minutes: 30
     steps:
-      - name: 1. Checkout mã nguồn (chỉ lấy thư mục realtime)
+      - name: 1. Checkout mã nguồn (chỉ lấy thư mục realtime & k3s/realtime)
         uses: actions/checkout@v4
         with:
           sparse-checkout: |
@@ -41,29 +81,28 @@ jobs:
             echo "Chưa có services/realtime/Dockerfile, bỏ qua deploy."
           fi
 
-      - name: 3. Build Docker Image Realtime
+      - name: 3. Build Docker Image Realtime (tag theo commit SHA)
         if: steps.code.outputs.ready == 'true'
         run: |
-          echo "==> Đang build image playmood-realtime:latest..."
-          docker build -t playmood-realtime:latest services/realtime/
+          echo "==> Đang build image ${IMAGE_REPO}:${IMAGE_TAG}..."
+          docker build -t "${IMAGE_REPO}:${IMAGE_TAG}" -t "${IMAGE_REPO}:latest" services/realtime/
 
       - name: 4. Import Image Realtime vào K3s containerd
         if: steps.code.outputs.ready == 'true'
         run: |
-          echo "==> Đang import playmood-realtime vào K3s containerd..."
-          docker save playmood-realtime:latest | sudo k3s ctr images import -
+          echo "==> Đang import ${IMAGE_REPO}:${IMAGE_TAG} vào K3s containerd..."
+          docker save "${IMAGE_REPO}:${IMAGE_TAG}" | sudo k3s ctr images import -
 
-      - name: 5. Cập nhật Manifest & Restart Pod Realtime
+      - name: 5. Cập nhật Manifest (image SHA) & Rollout Pod Realtime
         if: steps.code.outputs.ready == 'true'
         run: |
-          echo "==> Apply manifest K3s Realtime..."
+          echo "==> Gắn tag ${IMAGE_REPO}:${IMAGE_TAG} vào manifest K3s Realtime..."
+          sed -i "s|${IMAGE_REPO}:latest|${IMAGE_REPO}:${IMAGE_TAG}|g" k3s/realtime/deployment.yaml
           kubectl apply -f k3s/realtime/service.yaml
+          kubectl apply -f k3s/realtime/pdb.yaml
           kubectl apply -f k3s/realtime/deployment.yaml
-          echo "==> Restart deployment playmood-realtime..."
-          kubectl rollout restart deployment $DEPLOY -n $NS
-          kubectl rollout status deployment/$DEPLOY -n $NS --timeout=120s
+          kubectl rollout status "deployment/$DEPLOY" -n "$NS" --timeout=120s
 
-      - name: 6. Dọn image cũ
+      - name: 6. Dọn layer Docker cũ (giữ image SHA để rollback)
         if: always()
         run: docker image prune -f
-

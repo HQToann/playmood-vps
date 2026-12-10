@@ -1,3 +1,4 @@
+# k3s/web/deployment.yaml - Deployment Pod playmood-web trên K3s (2 replicas, cổng 8000, securityContext, probes và giới hạn tài nguyên)
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -15,11 +16,24 @@ spec:
       labels:
         app: playmood-web
     spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 1001
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: web
           image: playmood-web:latest
           # Dùng IfNotPresent để K3s ưu tiên nạp image đã build/import trên VM1, tránh lỗi ImagePullBackOff
           imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
           ports:
             - name: http
               containerPort: 8000
@@ -28,11 +42,19 @@ spec:
                 name: playmood-env
           resources:
             requests:
-              cpu: 100m
-              memory: 128Mi
+              cpu: 150m
+              memory: 192Mi
             limits:
-              cpu: 500m
+              cpu: 750m
               memory: 512Mi
+          # Startup: Cho phép bước chờ DB và chạy Django migration (tối đa 180s) trước khi liveness kiểm tra
+          startupProbe:
+            httpGet:
+              path: /health/?type=liveness
+              port: 8000
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 36
           # Liveness: Kiểm tra tiến trình web còn sống (không query DB để tránh quá tải)
           livenessProbe:
             httpGet:
@@ -42,12 +64,12 @@ spec:
             periodSeconds: 10
             timeoutSeconds: 5
             failureThreshold: 3
-          # Readiness: Kiểm tra kết nối thông suốt tới Postgres & Redis trên VM3 trước khi cho nhận request
+          # Readiness: Kiểm tra kết nối thông suốt tới Postgres trên VM3 trước khi cho nhận request
           readinessProbe:
             httpGet:
               path: /health/?type=readiness
               port: 8000
             initialDelaySeconds: 10
             periodSeconds: 5
-            timeoutSeconds: 3
-            failureThreshold: 2
+            timeoutSeconds: 5
+            failureThreshold: 3

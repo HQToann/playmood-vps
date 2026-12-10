@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# =============================================================
 # common.sh - Hàm dùng chung cho 4 máy ảo PlayMood (Ubuntu 22.04)
 # Được source bởi setup-vm1.sh .. setup-vm4.sh
-# =============================================================
 
 export DEBIAN_FRONTEND=noninteractive
 
@@ -121,4 +119,78 @@ install_docker() {
   if [[ "$real_user" != "root" ]]; then
     usermod -aG docker "$real_user" || true
   fi
+}
+
+detect_ext_iface() {
+  local my_ip="$1"
+  local iface=""
+  iface="$(ip -o -4 addr show 2>/dev/null | awk -v ip="$my_ip" '$4 ~ "^"ip"/" {print $2; exit}')"
+  if [[ -z "$iface" && -n "${NET_IFACE:-}" ]] && ip link show "$NET_IFACE" >/dev/null 2>&1; then
+    iface="$NET_IFACE"
+  fi
+  if [[ -z "$iface" ]]; then
+    iface="$(ip route show default 2>/dev/null | awk '/default/ {print $5; exit}')"
+  fi
+  echo "$iface"
+}
+
+setup_docker_firewall() {
+  local role="$1"
+  local my_ip="$2"
+  local compose_dir="$3"
+  local ports_csv="$4"
+  local allowed_ips_csv="$5"
+
+  local ext_iface
+  ext_iface="$(detect_ext_iface "$my_ip")"
+  [[ -n "$ext_iface" ]] || die "[$role] Không xác định được card mạng ngoài cho IP $my_ip (kiểm tra NET_IFACE trong .env)"
+
+  log "[$role] Cấu hình iptables DOCKER-USER trên card mạng $ext_iface (cổng: $ports_csv, cho phép: $allowed_ips_csv)"
+
+  local fw_script="$compose_dir/apply-docker-firewall.sh"
+  cat > "$fw_script" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+
+EXT_IFACE="$ext_iface"
+PORTS_CSV="$ports_csv"
+ALLOWED_IPS_CSV="$allowed_ips_csv"
+
+iptables -N DOCKER-USER 2>/dev/null || true
+iptables -F DOCKER-USER
+
+iptables -A DOCKER-USER -i "\$EXT_IFACE" -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
+
+IFS=',' read -ra PORTS <<< "\$PORTS_CSV"
+IFS=',' read -ra ALLOWED_IPS <<< "\$ALLOWED_IPS_CSV"
+
+for port in "\${PORTS[@]}"; do
+  for src_ip in "\${ALLOWED_IPS[@]}"; do
+    iptables -A DOCKER-USER -i "\$EXT_IFACE" -s "\$src_ip" -p tcp --dport "\$port" -j RETURN
+  done
+  iptables -A DOCKER-USER -i "\$EXT_IFACE" -p tcp --dport "\$port" -j DROP
+done
+
+iptables -A DOCKER-USER -j RETURN
+EOF
+  chmod 700 "$fw_script"
+  "$fw_script"
+
+  cat > /etc/systemd/system/playmood-docker-firewall.service <<EOF
+[Unit]
+Description=PlayMood Docker DOCKER-USER Firewall Rules
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=$fw_script
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+  systemctl daemon-reload
+  systemctl enable playmood-docker-firewall.service >/dev/null
 }

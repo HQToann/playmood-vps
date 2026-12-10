@@ -1,0 +1,13 @@
+# infra/monitoring/grafana/provisioning/dashboards/dashboards.yml - Tự động nạp thư mục dashboard PlayMood vào Grafana
+
+apiVersion: 1
+
+providers:
+  - name: PlayMood
+    orgId: 1
+    folder: PlayMood
+    type: file
+    disableDeletion: false
+    editable: true
+    options:
+      path: /var/lib/grafana/dashboards

@@ -1,3 +1,4 @@
+# artists/tests.py - Unit tests cho models, validators và selectors của app artists
 """
 artists/tests.py
 ==================

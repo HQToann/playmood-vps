@@ -1,3 +1,4 @@
+# music_platform/utils.py - Hàm tối ưu đường dẫn media Cloudinary (chèn f_auto,q_auto)
 def optimize_cloudinary_url(url: str, resource_type: str = 'image') -> str:
     """
     Tối ưu hóa đường dẫn media lưu trên Cloudinary (tự động nén q_auto, f_auto).

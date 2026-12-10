@@ -1,3 +1,4 @@
+# music_platform/health_checks.py - Endpoint /health/ kiểm tra liveness và readiness (PostgreSQL & Redis)
 import logging
 from django.http import JsonResponse
 from django.db import connection
@@ -35,25 +36,24 @@ def health_check(request):
         checks['database'] = 'error' # Không show chi tiết IP/Port ra ngoài
         is_healthy = False
 
-    # Kiểm tra Redis Cache
+    # Kiểm tra Redis Cache (chỉ là thành phần tăng tốc/cache, lỗi Redis không đánh sập readiness)
     try:
         cache.set('k3s_health', '1', timeout=5)
         val = cache.get('k3s_health')
         if val == '1':
-            checks['cache'] = 'oke'
+            checks['cache'] = 'ok'
         else:
-            checks['cache'] = 'miss'
-            # Cân nhắc: Nếu Redis là bắt buộc, bắt dòng dưới:
-            # is_healthy = False
+            checks['cache'] = 'degraded'
+            logger.warning("Health check - Redis cache miss, hệ thống chạy ở chế độ fallback.")
     except Exception as e:
-        logger.error("Health check - Lỗi kết nối Redis: %s", str(e))
-        checks['cache'] = 'error'
-        is_healthy = False
+        logger.warning("Health check - Lỗi kết nối Redis (fallback mode): %s", str(e))
+        checks['cache'] = 'degraded'
 
     status_code = 200 if is_healthy else 503
+    overall_status = 'unhealthy' if not is_healthy else ('degraded' if checks.get('cache') != 'ok' else 'healthy')
     return JsonResponse(
         {
-            'status': 'healthy' if is_healthy else 'unhealthy',
+            'status': overall_status,
             'checks': checks,
         },
         status=status_code

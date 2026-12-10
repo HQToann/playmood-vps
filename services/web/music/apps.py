@@ -1,3 +1,4 @@
+# music/apps.py - Khai báo cấu hình ứng dụng Django cho app music
 """music/apps.py"""
 
 from django.apps import AppConfig

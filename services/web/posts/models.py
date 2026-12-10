@@ -1,7 +1,7 @@
+# posts/models.py - Models Post, PostMedia, PostReaction, Comment và CommentReaction
 import uuid
 from django.db import models
 from accounts.models import User
-from music_platform.utils import optimize_cloudinary_url
 
 class Post(models.Model):
     """Bảng lưu trữ Bài viết."""

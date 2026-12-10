@@ -1,3 +1,4 @@
+# music_platform/settings/__init__.py - Tự động nạp cấu hình dev/prod/test dựa trên biến môi trường DJANGO_ENV
 from decouple import config
 
 # 1. Đọc và chuẩn hoá giá trị môi trường

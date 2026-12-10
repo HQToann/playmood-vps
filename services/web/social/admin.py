@@ -1,3 +1,4 @@
+# social/admin.py - Đăng ký giao diện quản trị Django Admin cho Follow, MoodTheme, MoodType, Mood và FriendActivity
 from django.contrib import admin
 from django.contrib.admin import ModelAdmin
 from social.models import (

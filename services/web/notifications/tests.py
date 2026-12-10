@@ -1,6 +1,7 @@
+# notifications/tests.py - Unit tests cho models, validators, selectors, services và views của app notifications
 """
 notifications/tests.py
-=========================
+
 Unit tests cho app notifications - Tuan 6.
 
 Chay tests:
@@ -17,8 +18,6 @@ Coverage:
   - Views:       toan bo endpoints - HTTP status, phan quyen Auth+Owner
 """
 
-import uuid
-
 from django.test import TestCase, Client
 from django.test.utils import CaptureQueriesContext
 from django.db import connection
@@ -34,10 +33,7 @@ from notifications.exceptions import NotificationNotFound
 def make_user(username, email, password='Test1234', role='user', **kwargs):
     return User.objects.create_user(username=username, email=email, password=password, role=role, **kwargs)
 
-
-# ═══════════════════════════════════════════════════════════════════════════════
 # MODEL TESTS
-# ═══════════════════════════════════════════════════════════════════════════════
 
 class NotificationModelTest(TestCase):
 
@@ -62,10 +58,7 @@ class NotificationModelTest(TestCase):
         self.assertIsNone(d['sender'])
         self.assertIsNone(d['target_type'])
 
-
-# ═══════════════════════════════════════════════════════════════════════════════
 # VALIDATOR TESTS
-# ═══════════════════════════════════════════════════════════════════════════════
 
 class ValidateListNotificationsParamsTest(TestCase):
 
@@ -83,10 +76,7 @@ class ValidateListNotificationsParamsTest(TestCase):
         result = validate_list_notifications_params({'page_size': '500'})
         self.assertEqual(result['page_size'], 100)
 
-
-# ═══════════════════════════════════════════════════════════════════════════════
 # SELECTOR TESTS
-# ═══════════════════════════════════════════════════════════════════════════════
 
 class NotificationSelectorTest(TestCase):
 
@@ -143,10 +133,7 @@ class NotificationSelectorTest(TestCase):
         query_count = len(ctx.captured_queries)
         self.assertLess(query_count, 6, f'Qua nhieu query ({query_count}) - kiem tra select_related("sender")')
 
-
-# ═══════════════════════════════════════════════════════════════════════════════
 # SERVICE TESTS
-# ═══════════════════════════════════════════════════════════════════════════════
 
 class CreateNotificationServiceTest(TestCase):
 
@@ -207,10 +194,7 @@ class CreateNotificationServiceTest(TestCase):
         delete_notification(n, self.recipient)
         self.assertFalse(Notification.objects.filter(id=n.id).exists())
 
-
-# ═══════════════════════════════════════════════════════════════════════════════
 # VIEW TESTS (HTTP Integration)
-# ═══════════════════════════════════════════════════════════════════════════════
 
 class NotificationViewTest(TestCase):
 
@@ -274,3 +258,28 @@ class NotificationViewTest(TestCase):
         self.client.force_login(self.user)
         response = self.client.post('/api/v1/notifications/read-all/')
         self.assertNotEqual(response.status_code, 404)
+
+    def test_create_notification_uses_on_commit_and_skips_redis_on_rollback(self):
+        from unittest.mock import patch
+        from django.db import transaction
+
+        with patch('music_platform.realtime_bus.publish_room') as mock_publish:
+            try:
+                with transaction.atomic():
+                    create_notification(
+                        self.user, Notification.TYPE_FOLLOW, 'Rollback test',
+                        sender=self.sender, target_type='user', target_id=self.sender.id,
+                    )
+                    raise RuntimeError('simulate rollback')
+            except RuntimeError:
+                pass
+            self.assertEqual(Notification.objects.filter(message='Rollback test').count(), 0)
+            mock_publish.assert_not_called()
+
+            with self.captureOnCommitCallbacks(execute=True):
+                create_notification(
+                    self.user, Notification.TYPE_FOLLOW, 'Commit test',
+                    sender=self.sender, target_type='user', target_id=self.sender.id,
+                )
+            mock_publish.assert_called_once()
+            self.assertEqual(mock_publish.call_args.args[0], f'user_{self.user.id}')

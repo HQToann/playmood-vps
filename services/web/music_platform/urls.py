@@ -1,3 +1,5 @@
+# music_platform/urls.py - Định tuyến URL gốc toàn hệ thống (giao diện web, Django Admin, /health/ và các API /api/v1/)
+
 """
 music_platform/urls.py
 
@@ -14,7 +16,7 @@ from django.conf.urls.static import static
 from django.views.generic import TemplateView
 
 
-from django.http import JsonResponse, HttpResponse
+from django.http import JsonResponse
 from django.shortcuts import render, redirect
 
 from music_platform.health_checks import health_check
@@ -110,7 +112,7 @@ def handler500(request):
         status=500,
     )
 
-def handler429(request):
+def handler429(request, exception=None):
     """Trả JSON khi vượt quá rate limit."""
     return JsonResponse(
         {
@@ -157,9 +159,7 @@ urlpatterns = [
     path('song/', TemplateView.as_view(template_name='song/song.html'), name='song_page'),
     path('album/detail/', login_required_view('albums/album_detail.html'), name='album_detail_page'),
 
-    # Admin & API Routes
-    path('admin/', admin.site.urls),
-
+    # Admin & API Routes (ẩn/đổi đường dẫn qua ADMIN_URL_PATH hoặc tắt bằng ADMIN_ENABLED=False, kết hợp Cloudflare Access)
     # API v1 - toàn bộ logic backend
     path('api/v1/auth/', include('accounts.auth_urls')),
     path('api/v1/accounts/', include('accounts.urls')),
@@ -177,6 +177,10 @@ urlpatterns = [
     path('health/', health_check, name='health-check'),
     path('health', health_check, name='health-check-no-slash'),
 ]
+
+if getattr(settings, 'ADMIN_ENABLED', True):
+    admin_path = getattr(settings, 'ADMIN_URL_PATH', 'admin/') or 'admin/'
+    urlpatterns.append(path(admin_path, admin.site.urls))
 
 # Phục vụ media files trong môi trường development
 if settings.DEBUG:

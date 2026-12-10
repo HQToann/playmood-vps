@@ -1,3 +1,4 @@
+# search/apps.py - Khai báo cấu hình ứng dụng Django cho app search
 from django.apps import AppConfig
 
 

@@ -1,3 +1,4 @@
+// static/js/mood.js - Logic chọn, cập nhật và xóa tâm trạng (mood) gắn kèm bài hát của người dùng
 // ============================================
 // Fetch data từ API
 // ============================================

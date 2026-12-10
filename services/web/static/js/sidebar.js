@@ -1,3 +1,4 @@
+// static/js/sidebar.js - Logic tải danh sách playlist cá nhân hiển thị trên thanh điều hướng bên trái
 document.addEventListener('DOMContentLoaded', async () => {
     const sidebarContainer = document.getElementById('sidebarPlaylistsContainer');
     if (!sidebarContainer) return;

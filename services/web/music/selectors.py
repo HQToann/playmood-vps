@@ -1,3 +1,4 @@
+# music/selectors.py - Tầng đọc dữ liệu thể loại, bài hát, trending, bình luận, thống kê like/rating và lịch sử nghe
 import math
 from django.db.models import Avg, Count, Q
 from music.models import (
@@ -9,7 +10,6 @@ from music.models import (
     ListenHistory,
     Report,
     Album,
-    AlbumSong,
 )
 from music.exceptions import (
     SongNotFound,
@@ -419,4 +419,4 @@ def get_album_by_id(album_id) -> Album:
     try:
         return Album.objects.select_related('artist').prefetch_related('album_songs__song').get(id=album_id)
     except Album.DoesNotExist:
-        raise AlbumNotFound()
+        raise AlbumNotFound()

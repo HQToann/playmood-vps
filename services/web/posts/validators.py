@@ -1,3 +1,4 @@
+# posts/validators.py - Kiểm tra nội dung bài viết (text/media/song) và loại reaction hợp lệ
 from accounts.exceptions import ValidationError
 from .models import PostReaction
 

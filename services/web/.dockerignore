@@ -1,3 +1,4 @@
+# services/web/.dockerignore - Loại bỏ file rác và dữ liệu nhạy cảm khi build Docker image web
 # Chức năng ngăn chặn (bỏ qua) việc copy file hoặc thư mục không cần thiết từ máy tính của bạn vào bên trong Docker Image
 # khi chạy lệnh build. Nó hoạt động tương tự như file .gitignore.
 

@@ -1,3 +1,4 @@
+# recommendations/views.py - Tầng HTTP xử lý API gợi ý for-you, bài hát tương tự, theo tâm trạng và dismiss
 """
 recommendations/views.py
 
@@ -17,8 +18,6 @@ from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_protect
 
 from accounts.decorators import require_auth
-from accounts.exceptions import ValidationError, PermissionDenied, NotFound
-from music.exceptions import SongNotFound
 
 from recommendations.validators import validate_recommend_params, validate_similar_params, validate_media_params, validate_mood_params
 from recommendations.selectors import (
@@ -31,31 +30,7 @@ from recommendations.services import dismiss_recommendation
 logger = logging.getLogger(__name__)
 
 
-def handle_exception(e: Exception) -> JsonResponse:
-    """Map exception nghiệp vụ sang HTTP response chuẩn (theo pattern music/views.py)."""
-    if isinstance(e, ValidationError):
-        return JsonResponse(
-            {
-                'success': False,
-                'error': {'code': 'VALIDATION_ERROR', 'message': e.message, 'fields': e.fields},
-            },
-            status=400,
-        )
-    if isinstance(e, (SongNotFound, NotFound)):
-        return JsonResponse(
-            {'success': False, 'error': {'code': 'NOT_FOUND', 'message': e.message}},
-            status=404,
-        )
-    if isinstance(e, PermissionDenied):
-        return JsonResponse(
-            {'success': False, 'error': {'code': e.error_code, 'message': e.message}},
-            status=403,
-        )
-    logger.exception('Unhandled exception in recommendations')
-    return JsonResponse(
-        {'success': False, 'error': {'code': 'SERVER_ERROR', 'message': 'Đã có lỗi xảy ra'}},
-        status=500,
-    )
+from utils.exceptions import handle_exception
 
 
 class ForYouView(View):

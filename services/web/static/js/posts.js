@@ -1,4 +1,4 @@
-// File: static/js/posts.js
+// static/js/posts.js - Logic tải bảng tin bài viết, đăng bài, thả reaction, bình luận và WebSocket live feed
 
 function getCookie(name) {
     let cookieValue = null;
@@ -462,7 +462,7 @@ document.addEventListener('DOMContentLoaded', () => {
             try {
                 const res = await fetch('/api/v1/posts/', {
                     method: 'POST',
-                    headers: { 'X-CSRFToken': csrftoken },
+                    headers: { 'X-CSRFToken': getCookie('csrftoken') },
                     body: formData
                 });
                 const data = await res.json();
@@ -521,7 +521,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         method: 'POST',
                         headers: {
                             'Content-Type': 'application/json',
-                            'X-CSRFToken': csrftoken
+                            'X-CSRFToken': getCookie('csrftoken')
                         },
                         body: JSON.stringify({ reaction_type: reactionType })
                     });
@@ -584,7 +584,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json',
-                        'X-CSRFToken': csrftoken
+                        'X-CSRFToken': getCookie('csrftoken')
                     },
                     body: JSON.stringify(payload)
                 });
@@ -629,7 +629,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         method: 'POST',
                         headers: {
                             'Content-Type': 'application/json',
-                            'X-CSRFToken': csrftoken
+                            'X-CSRFToken': getCookie('csrftoken')
                         },
                         body: JSON.stringify({ reaction_type: reactionType })
                     });
@@ -653,7 +653,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         method: 'POST',
                         headers: {
                             'Content-Type': 'application/json',
-                            'X-CSRFToken': csrftoken
+                            'X-CSRFToken': getCookie('csrftoken')
                         },
                         body: JSON.stringify({ reaction_type: reactionType })
                     });
@@ -885,72 +885,83 @@ function updateReactionUI(postCard, resultData) {
 
 // WEBSOCKET CHO BẢNG TIN (LIVE FEED)
 document.addEventListener('DOMContentLoaded', () => {
+    if (window.CURRENT_USER_AUTHENTICATED === false || (!window.CURRENT_USER_AUTHENTICATED && !window.CURRENT_USER_ID)) {
+        return;
+    }
     if (window.feedSocket && (window.feedSocket.readyState === WebSocket.OPEN || window.feedSocket.readyState === WebSocket.CONNECTING)) {
         return;
     }
     const protocol = window.location.protocol === 'https:' ? 'wss://' : 'ws://';
-    window.feedSocket = new WebSocket(protocol + window.location.host + '/ws/feed/');
-    const feedSocket = window.feedSocket;
+    const feedWsUrl = protocol + window.location.host + '/ws/feed/';
+    const feedHandlers = {
+        onmessage(e) {
+            const data = JSON.parse(e.data);
 
-    feedSocket.onmessage = function (e) {
-        const data = JSON.parse(e.data);
+            if (data.type === 'reaction_update') {
+                const reactionData = data.data;
+                const postCard = document.querySelector(`.post-card[data-post-id="${reactionData.post_id}"]`);
+                if (postCard) {
+                    const stackDiv = postCard.querySelector('.reaction-stack');
+                    const countSpan = postCard.querySelector(`#reaction-count-${reactionData.post_id}`);
 
-        if (data.type === 'reaction_update') {
-            const reactionData = data.data;
-            const postCard = document.querySelector(`.post-card[data-post-id="${reactionData.post_id}"]`);
-            if (postCard) {
-                const stackDiv = postCard.querySelector('.reaction-stack');
-                const countSpan = postCard.querySelector(`#reaction-count-${reactionData.post_id}`);
+                    let stackHtml = '';
+                    const REACTION_EMOJIS = { 'LIKE': '👍', 'LOVE': '❤️', 'HAHA': '😂', 'WOW': '😮', 'SAD': '😢', 'ANGRY': '😡' };
+                    reactionData.top_reactions.forEach((r, idx) => {
+                        const margin = idx > 0 ? 'margin-left: -4px;' : '';
+                        stackHtml += `<span style="${margin} font-size: 0.9em;">${REACTION_EMOJIS[r] || '👍'}</span>`;
+                    });
 
-                let stackHtml = '';
-                const REACTION_EMOJIS = { 'LIKE': '👍', 'LOVE': '❤️', 'HAHA': '😂', 'WOW': '😮', 'SAD': '😢', 'ANGRY': '😡' };
-                reactionData.top_reactions.forEach((r, idx) => {
-                    const margin = idx > 0 ? 'margin-left: -4px;' : '';
-                    stackHtml += `<span style="${margin} font-size: 0.9em;">${REACTION_EMOJIS[r] || '👍'}</span>`;
-                });
-
-                if (stackDiv) stackDiv.innerHTML = stackHtml;
-                if (countSpan) countSpan.innerText = reactionData.reactions_count > 0 ? reactionData.reactions_count : '';
-            }
-        } else if (data.type === 'new_comment') {
-            const comment = data.data;
-            // Chỉ cập nhật nếu Bảng bình luận của bài viết này ĐANG MỞ
-            if (window.currentCommentPostId === comment.post_id) {
-                const listContainer = document.getElementById('commentList');
-                if (listContainer) {
-                    // Nếu đang báo 'Chưa có bình luận nào' thì xóa đi
-                    if (listContainer.innerHTML.includes('Chưa có bình luận nào')) {
-                        listContainer.innerHTML = '';
-                    }
-
-                    const isReply = !!comment.parent_id;
-                    const html = window.renderCommentHtml(comment, isReply);
-                    listContainer.insertAdjacentHTML('beforeend', html);
+                    if (stackDiv) stackDiv.innerHTML = stackHtml;
+                    if (countSpan) countSpan.innerText = reactionData.reactions_count > 0 ? reactionData.reactions_count : '';
                 }
-            }
+            } else if (data.type === 'new_comment') {
+                const comment = data.data;
+                // Chỉ cập nhật nếu Bảng bình luận của bài viết này ĐANG MỞ
+                if (window.currentCommentPostId === comment.post_id) {
+                    const listContainer = document.getElementById('commentList');
+                    if (listContainer) {
+                        // Nếu đang báo 'Chưa có bình luận nào' thì xóa đi
+                        if (listContainer.innerHTML.includes('Chưa có bình luận nào')) {
+                            listContainer.innerHTML = '';
+                        }
 
-            // Luôn cập nhật số đếm trên giao diện bài viết (Dù có đang mở pop-up hay không)
-            const postCard = document.querySelector(`.post-card[data-post-id="${comment.post_id}"]`);
-            if (postCard) {
-                const commentsTextSpan = postCard.querySelector('.text-muted-custom.small span.me-3');
-                if (commentsTextSpan) {
-                    let text = commentsTextSpan.innerHTML; // vd: "<i class='bi bi-chat-dots me-1'></i> 2 Bình luận"
-                    let numMatch = text.match(/(\d+)/);
-                    if (numMatch) {
-                        let newNum = parseInt(numMatch[1]) + 1;
-                        commentsTextSpan.innerHTML = text.replace(numMatch[1], newNum);
-                    } else {
-                        // Nếu chưa có số đếm (0 bình luận)
-                        commentsTextSpan.innerHTML = "<i class='bi bi-chat-dots me-1'></i> 1 Bình luận";
+                        const isReply = !!comment.parent_id;
+                        const html = window.renderCommentHtml(comment, isReply);
+                        listContainer.insertAdjacentHTML('beforeend', html);
                     }
                 }
+
+                // Luôn cập nhật số đếm trên giao diện bài viết (Dù có đang mở pop-up hay không)
+                const postCard = document.querySelector(`.post-card[data-post-id="${comment.post_id}"]`);
+                if (postCard) {
+                    const commentsTextSpan = postCard.querySelector('.text-muted-custom.small span.me-3');
+                    if (commentsTextSpan) {
+                        let text = commentsTextSpan.innerHTML; // vd: "<i class='bi bi-chat-dots me-1'></i> 2 Bình luận"
+                        let numMatch = text.match(/(\d+)/);
+                        if (numMatch) {
+                            let newNum = parseInt(numMatch[1]) + 1;
+                            commentsTextSpan.innerHTML = text.replace(numMatch[1], newNum);
+                        } else {
+                            // Nếu chưa có số đếm (0 bình luận)
+                            commentsTextSpan.innerHTML = "<i class='bi bi-chat-dots me-1'></i> 1 Bình luận";
+                        }
+                    }
+                }
             }
-        }
+        },
+        onerror(err) {
+            console.error('Feed WebSocket error:', err);
+        },
     };
 
-    feedSocket.onerror = function (err) {
-        console.error('Feed WebSocket error:', err);
-    };
+    if (typeof window.pmCreateManagedWebSocket === 'function') {
+        window.feedSocket = window.pmCreateManagedWebSocket(feedWsUrl, feedHandlers);
+    } else {
+        const feedSocket = new WebSocket(feedWsUrl);
+        feedSocket.onmessage = feedHandlers.onmessage;
+        feedSocket.onerror = feedHandlers.onerror;
+        window.feedSocket = feedSocket;
+    }
 });
 
 // GIAI ĐOẠN 6: CHIA SẺ BÀI VIẾT QUA CHAT
@@ -1066,7 +1077,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         method: 'POST',
                         headers: {
                             'Content-Type': 'application/json',
-                            'X-CSRFToken': csrftoken
+                            'X-CSRFToken': getCookie('csrftoken')
                         },
                         body: JSON.stringify({
                             content: message,

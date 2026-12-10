@@ -1,6 +1,9 @@
+# chat/services.py - Tầng ghi nghiệp vụ tạo cuộc trò chuyện, gửi tin nhắn và đánh dấu đã đọc
 import logging
+from django.db import transaction
 from social.models import Follow
 from music.models import Song
+from music_platform.realtime_bus import publish_room_on_commit
 from .models import Conversation, Message
 from .exceptions import NotFriendsError
 from .validators import validate_message_content
@@ -77,39 +80,36 @@ def create_message(sender, conversation_id, data: dict) -> Message:
         from posts.models import Post
         post_obj = Post.objects.get(id=shared_post_id)
 
-    # 4. Lưu tin nhắn mới
-    message = Message.objects.create(
-        conversation=conversation,
-        sender=sender,
-        content=content,
-        image_url=image_url,
-        shared_song=song_obj,
-        shared_album=album_obj,
-        shared_playlist=playlist_obj,
-        shared_post=post_obj
-    )
+    with transaction.atomic():
+        # 4. Lưu tin nhắn mới
+        message = Message.objects.create(
+            conversation=conversation,
+            sender=sender,
+            content=content,
+            image_url=image_url,
+            shared_song=song_obj,
+            shared_album=album_obj,
+            shared_playlist=playlist_obj,
+            shared_post=post_obj
+        )
 
-    # Cập nhật thời gian updated_at của Conversation để đẩy nó lên đầu danh sách chat
-    conversation.save()
+        # Cập nhật thời gian updated_at của Conversation để đẩy nó lên đầu danh sách chat
+        conversation.save()
 
-    logger.info('Tin nhắn mới được gửi bởi %s trong cuộc trò chuyện %s', sender.username, conversation_id)
+        logger.info('Tin nhắn mới được gửi bởi %s trong cuộc trò chuyện %s', sender.username, conversation_id)
 
-    # Bắn thông báo Toast qua WebSocket cho tất cả người nhận
-    from channels.layers import get_channel_layer
-    from asgiref.sync import async_to_sync
-    channel_layer = get_channel_layer()
-    if channel_layer:
+        # Bắn thông báo Toast qua Redis Pub/Sub cho tất cả người nhận sau khi commit
+        preview = content[:50] + ('...' if len(content) > 50 else '') if content else 'Đã gửi một đính kèm'
         for participant in conversation.participants.exclude(id=sender.id):
-            async_to_sync(channel_layer.group_send)(
+            publish_room_on_commit(
                 f'user_{participant.id}',
                 {
-                    'type': 'notification_message',
                     'message': 'new_chat_message',
-                    'notification_data': {
+                    'notification': {
                         'title': f'Tin nhắn từ {sender.get_display_name()}',
-                        'message': content[:50] + ('...' if len(content) > 50 else '') if content else 'Đã gửi một đính kèm'
-                    }
-                }
+                        'message': preview,
+                    },
+                },
             )
 
     return message

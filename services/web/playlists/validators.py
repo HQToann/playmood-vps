@@ -1,3 +1,4 @@
+# playlists/validators.py - Kiểm tra dữ liệu tạo/sửa playlist, thêm/sắp xếp bài hát và ảnh bìa
 import uuid
 from music_platform.sanitize import sanitize_text
 from accounts.exceptions import ValidationError

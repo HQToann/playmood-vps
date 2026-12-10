@@ -1,3 +1,4 @@
+# accounts/selectors.py - Tầng đọc dữ liệu (truy vấn User, hồ sơ công khai, danh sách chặn, yêu cầu xác minh nghệ sĩ)
 from django.db.models import QuerySet
 from accounts.models import User, BlockList, ArtistVerification
 from accounts.exceptions import NotFound
@@ -93,9 +94,13 @@ def has_pending_verification(user: User) -> bool:
     ).exists()
 
 def get_reset_token_by_value(token: str):
-    """Lấy PasswordResetToken theo giá trị token. Trả None nếu không tìm thấy."""
+    """Lấy PasswordResetToken theo giá trị token thô (so khớp bản băm SHA-256 trong DB)."""
     from accounts.models import PasswordResetToken
+    if not token:
+        return None
     try:
-        return PasswordResetToken.objects.select_related('user').get(token=token)
+        return PasswordResetToken.objects.select_related('user').get(
+            token=PasswordResetToken.hash_token(token)
+        )
     except PasswordResetToken.DoesNotExist:
-        return None
+        return None

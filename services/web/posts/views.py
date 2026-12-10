@@ -1,30 +1,17 @@
+# posts/views.py - Tầng HTTP xử lý API bài viết, reaction, bình luận, chi tiết và ghim bài
 import json
 import math
 from django.views import View
 from django.http import JsonResponse
 from django.utils.decorators import method_decorator
-from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.csrf import csrf_protect
 
-from accounts.exceptions import AppException
+from accounts.exceptions import ValidationError
+from utils.exceptions import handle_exception
+from utils.image_validator import validate_uploaded_image
 from . import services, selectors
 
-def handle_exception(e):
-    """Hàm tiện ích xử lý lỗi chung."""
-    if isinstance(e, AppException):
-        status_code = 400
-        if getattr(e, 'error_code', '') == 'NOT_FOUND':
-            status_code = 404
-        elif getattr(e, 'error_code', '') in ['NOT_FRIENDS', 'PERMISSION_DENIED']:
-            status_code = 403
-            
-        payload = {'code': getattr(e, 'error_code', 'ERROR'), 'message': getattr(e, 'message', str(e))}
-        if hasattr(e, 'fields') and e.fields:
-            payload['fields'] = e.fields
-            
-        return JsonResponse({'success': False, 'error': payload}, status=status_code)
-    return JsonResponse({'success': False, 'error': {'code': 'INTERNAL_ERROR', 'message': str(e)}}, status=500)
-
-@method_decorator(csrf_exempt, name='dispatch')
+@method_decorator(csrf_protect, name='dispatch')
 class PostListView(View):
     """API lấy Bảng tin và Đăng bài viết mới."""
     
@@ -137,10 +124,12 @@ class PostListView(View):
             media_urls = []
             images = request.FILES.getlist('images')
             if images:
+                if len(images) > 10:
+                    raise ValidationError('Tối đa 10 ảnh mỗi bài viết', fields={'images': ['Tối đa 10 ảnh mỗi bài viết']})
+                validated_exts = [validate_uploaded_image(img, field_name='images') for img in images]
                 from django.core.files.storage import default_storage
                 import uuid
-                for img in images:
-                    ext = img.name.split('.')[-1]
+                for img, ext in zip(images, validated_exts):
                     filename = f"posts/{uuid.uuid4()}.{ext}"
                     path = default_storage.save(filename, img)
                     media_urls.append(default_storage.url(path))
@@ -163,7 +152,7 @@ class PostListView(View):
         except Exception as e:
             return handle_exception(e)
 
-@method_decorator(csrf_exempt, name='dispatch')
+@method_decorator(csrf_protect, name='dispatch')
 class PostReactionView(View):
     """API Thả Cảm xúc."""
     def post(self, request, post_id):
@@ -193,7 +182,7 @@ class PostReactionView(View):
         except Exception as e:
             return handle_exception(e)
 
-@method_decorator(csrf_exempt, name='dispatch')
+@method_decorator(csrf_protect, name='dispatch')
 class PostCommentView(View):
     """API Bình luận."""
     
@@ -270,7 +259,7 @@ class PostCommentView(View):
             return handle_exception(e)
 
 
-@method_decorator(csrf_exempt, name='dispatch')
+@method_decorator(csrf_protect, name='dispatch')
 class CommentReactionView(View):
     """API Thả Cảm xúc Bình luận."""
     def post(self, request, comment_id):
@@ -333,7 +322,7 @@ class CommentReactionView(View):
         except Exception as e:
             return handle_exception(e)
 
-@method_decorator(csrf_exempt, name='dispatch')
+@method_decorator(csrf_protect, name='dispatch')
 class PostDetailView(View):
     """API Chỉnh sửa và Xóa bài viết."""
     
@@ -374,7 +363,7 @@ class PostDetailView(View):
         except Exception as e:
             return handle_exception(e)
 
-@method_decorator(csrf_exempt, name='dispatch')
+@method_decorator(csrf_protect, name='dispatch')
 class PostPinView(View):
     """API Ghim/Bỏ ghim bài viết."""
     def post(self, request, post_id):

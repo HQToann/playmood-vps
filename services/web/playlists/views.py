@@ -1,3 +1,4 @@
+# playlists/views.py - Tầng HTTP xử lý API quản lý playlist và bài hát trong playlist
 import json
 import logging
 
@@ -7,20 +8,6 @@ from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_protect
 
 from accounts.decorators import require_auth
-from accounts.exceptions import (
-    ValidationError,
-    PermissionDenied,
-    NotFound,
-    AlreadyExists
-)
-from music.exceptions import SongNotFound
-from playlists.exceptions import (
-    PlaylistNotFound,
-    NotPlaylistOwner,
-    SongAlreadyInPlaylist,
-    SongNotInPlaylist, 
-    InvalidReorderData,
-)
 from playlists.validators import (
     validate_playlist_create, 
     validate_playlist_update, 
@@ -57,73 +44,7 @@ def parse_json_body(request) -> dict:
         return {}
     
 
-#chuyển exception nghiệp vụ sạng HTTp response
-def handle_exception(e: Exception) -> JsonResponse:
-    if isinstance(e, ValidationError):
-        return JsonResponse(
-            {
-                'success': False,
-                'error': {
-                    'code': 'VALIDATION_ERROR',
-                    'message': e.message,
-                    'fields': e.fields,
-                },
-            }, status=400,
-        )
-    
-    if isinstance(e, InvalidReorderData):
-        return JsonResponse(
-            {
-                'success': False,
-                'error': {
-                    'code': e.error_code,
-                    'message': e.message,
-                },
-            }, status=400,
-        )
-    if isinstance(e, (NotPlaylistOwner, PermissionDenied)):
-        return JsonResponse(
-            {
-                'success': False,
-                'error': {
-                    'code': e.error_code,
-                    'message': e.message, 
-                },
-            }, status=403,
-        )
-    
-    if isinstance(e, (PlaylistNotFound, SongNotFound, SongNotInPlaylist, NotFound)):
-        return JsonResponse(
-            {
-                'success': False,
-                'error': {
-                    'code': 'NOT_FOUND',
-                    'message': e.message,
-                },
-            }, status=404,
-        )
-    
-    if isinstance(e, (SongAlreadyInPlaylist, AlreadyExists)):
-        return JsonResponse(
-            {
-                'success': False,
-                'error': {
-                    'code': 'ALREDY_EXISTS',
-                    'message': e.message
-                },
-            }, status=409,
-        )
-    
-    logger.exception('Uhandled exception in playlists views: %s', e)
-    return JsonResponse(
-        {
-            'success': False,
-            'error': {
-                'code': 'SERVER_ERROR',
-                'message': 'Lỗi server',
-            },
-        }, status=500,
-    )
+from utils.exceptions import handle_exception
 
 #Playlist views
 #GET /api/v1/playlists/ Danh sách phát của tôi (auth)

@@ -1,3 +1,4 @@
+// static/js/router.js - Bộ định tuyến SPA phía client giúp chuyển trang không làm gián đoạn trình phát nhạc
 /* eslint-env browser, es6 */
 /* global Promise, fetch, URL, DOMParser, bootstrap */
 (function () {

@@ -1,3 +1,4 @@
+# playlists/models.py - Models Playlist và PlaylistSong (quản lý thứ tự bài hát trong playlist)
 import uuid
 from django.db import models
 from music_platform.utils import optimize_cloudinary_url
@@ -142,4 +143,4 @@ class PlaylistSong(models.Model):
         }
         return data
 
-
+

@@ -1,3 +1,4 @@
+// static/js/search.js - Logic tìm kiếm bài hát, nghệ sĩ, playlist và người dùng trên trang kết quả
 document.addEventListener('DOMContentLoaded', async () => {
     const urlParams = new URLSearchParams(window.location.search);
     const q = urlParams.get('q') || '';

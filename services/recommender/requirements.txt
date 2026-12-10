@@ -1,3 +1,4 @@
+# services/recommender/requirements.txt - Danh sách thư viện Python cho dịch vụ recommender (NumPy, Pandas, psycopg2, Kafka, Redis)
 numpy==1.26.4
 pandas==2.2.2
 psycopg2-binary==2.9.9

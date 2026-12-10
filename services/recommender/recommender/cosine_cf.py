@@ -1,3 +1,5 @@
+# recommender/cosine_cf.py - Thuật toán User-based Collaborative Filtering dùng độ tương đồng Cosine (hỗ trợ nén log1p và fallback sang Popularity)
+
 from typing import Dict, List, Optional
 
 import numpy as np
@@ -27,51 +29,48 @@ class CosineCFRecommender:
         self.min_similarity = min_similarity
         self.use_log = use_log
         self.dataset: Optional[InteractionDataset] = None
-        self.weighted_matrix: np.ndarray = np.array([], dtype=np.float64)
-        self.similarity_matrix: np.ndarray = np.array([], dtype=np.float64)
+        self.weighted_matrix: np.ndarray = np.array([], dtype=np.float32)
+        self.normalized_matrix: np.ndarray = np.array([], dtype=np.float32)
+        # Không cấp phát ma trận U x U dày đặc trong RAM (tránh phình bộ nhớ P1)
+        self.similarity_matrix: np.ndarray = np.array([], dtype=np.float32)
         self.fallback_model = PopularityRecommender(mode="user_count")
 
     def fit(self, dataset: InteractionDataset) -> "CosineCFRecommender":
         """
-        Chuẩn hóa trọng số tương tác (thô hoặc log1p), tính trước ma trận
-        độ tương đồng Cosine giữa toàn bộ cặp người dùng và huấn luyện fallback.
+        Chuẩn hóa trọng số tương tác (thô hoặc log1p) và chuẩn hóa L2 từng vector user.
+        Không tính trước toàn bộ ma trận U x U để tiết kiệm RAM.
         """
         self.dataset = dataset
         self.fallback_model.fit(dataset)
 
         if dataset.num_users == 0 or dataset.num_songs == 0:
-            self.weighted_matrix = np.array([], dtype=np.float64)
-            self.similarity_matrix = np.array([], dtype=np.float64)
+            self.weighted_matrix = np.array([], dtype=np.float32)
+            self.normalized_matrix = np.array([], dtype=np.float32)
+            self.similarity_matrix = np.array([], dtype=np.float32)
             return self
 
-        # Áp dụng nén logarit ln(1 + x) nếu bật use_log
+        # Áp dụng nén logarit ln(1 + x) nếu bật use_log (lưu float32 giảm 50% RAM)
         if self.use_log:
-            working_matrix = np.log1p(dataset.matrix)
+            working_matrix = np.log1p(dataset.matrix).astype(np.float32, copy=False)
         else:
-            working_matrix = dataset.matrix.astype(np.float64, copy=False)
+            working_matrix = dataset.matrix.astype(np.float32, copy=False)
 
         self.weighted_matrix = working_matrix
 
-        # 1. Tính độ dài vector (L2 norm) cho từng hàng (mỗi người dùng)
+        # Tính độ dài vector (L2 norm) và chuẩn hóa hàng từng user
         norms = np.linalg.norm(working_matrix, axis=1, keepdims=True)
-        safe_norms = np.where(norms == 0.0, 1.0, norms)
-        normalized_matrix = working_matrix / safe_norms
-
-        # 2. Tích vô hướng của các vector đã chuẩn hóa chính là độ tương đồng Cosine
-        sim_matrix = normalized_matrix @ normalized_matrix.T
-
-        # 3. Đặt đường chéo chính bằng 0 để người dùng không tự làm láng giềng của chính mình
-        np.fill_diagonal(sim_matrix, 0.0)
-
-        self.similarity_matrix = sim_matrix
+        safe_norms = np.where(norms == 0.0, np.float32(1.0), norms)
+        self.normalized_matrix = working_matrix / safe_norms
+        self.similarity_matrix = np.array([], dtype=np.float32)
         return self
 
     def predict_scores(self, user_id: str) -> Optional[np.ndarray]:
         """
-        Tính vector điểm dự đoán cho toàn bộ bài hát dựa trên Top K láng giềng gần nhất.
+        Tính độ tương đồng Cosine theo yêu cầu (on-demand) cho đúng 1 user
+        và dự đoán điểm bài hát từ Top K láng giềng gần nhất.
         Trả về None nếu người dùng chưa có trong ma trận hoặc không có láng giềng phù hợp.
         """
-        if self.dataset is None or self.similarity_matrix.size == 0:
+        if self.dataset is None or self.normalized_matrix.size == 0:
             return None
 
         uid = str(user_id)
@@ -79,7 +78,14 @@ class CosineCFRecommender:
             return None
 
         u_idx = self.dataset.user_to_idx[uid]
-        user_sims = self.similarity_matrix[u_idx]
+        target_vec = self.normalized_matrix[u_idx]
+        # Nếu user chưa có tương tác dương nào -> vector norm = 0 -> fallback
+        if not np.any(target_vec):
+            return None
+
+        # Chỉ tính vector tương đồng kích thước (U,) thay vì ma trận (U, U)
+        user_sims = self.normalized_matrix @ target_vec
+        user_sims[u_idx] = 0.0
 
         valid_indices = np.where(user_sims > self.min_similarity)[0]
         if len(valid_indices) == 0:

@@ -1,3 +1,4 @@
+# music/models.py - Models Genre, Song, Like, Rating, Comment, CommentLike, ListenHistory, Report, Album và AlbumSong
 """
 music/models.py
 
@@ -18,7 +19,6 @@ Tất cả PK là UUIDField
 
 import uuid
 from django.db import models
-from django.core.exceptions import ValidationError
 from django.conf import settings
 from django.utils.text import slugify
 from music_platform.utils import optimize_cloudinary_url

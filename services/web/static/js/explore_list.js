@@ -1,3 +1,4 @@
+// static/js/explore_list.js - Logic hiển thị danh sách mở rộng theo từng section hoặc thể loại ở trang Explore
 document.addEventListener('DOMContentLoaded', () => {
     const params = new URLSearchParams(window.location.search);
     const section = params.get('section');

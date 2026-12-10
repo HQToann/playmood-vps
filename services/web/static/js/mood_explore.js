@@ -1,3 +1,4 @@
+// static/js/mood_explore.js - Logic tải danh sách bài hát và playlist gợi ý theo chủ đề tâm trạng
 document.addEventListener('DOMContentLoaded', () => {
     // 1. Get parameters from URL
     const params = new URLSearchParams(window.location.search);

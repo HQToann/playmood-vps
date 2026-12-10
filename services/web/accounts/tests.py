@@ -1,6 +1,6 @@
+# accounts/tests.py - Unit tests cho models, validators, selectors, services và views của app accounts
 """
 accounts/tests.py
-=================
 Unit tests cho app accounts — Tuần 1.
 
 Chạy tests:
@@ -25,19 +25,16 @@ from unittest.mock import patch, MagicMock
 from PIL import Image
 
 from django.test import TestCase, Client
-from django.urls import reverse
 from django.contrib.auth import SESSION_KEY
 
-from accounts.models import User, BlockList, ArtistVerification
+from accounts.models import User, BlockList
 from accounts.validators import (
     validate_register,
     validate_login,
-    validate_update_profile,
     validate_change_password,
 )
 from accounts.services import (
     register_user,
-    login_user,
     toggle_block,
 )
 from accounts.selectors import (
@@ -49,15 +46,13 @@ from accounts.selectors import (
 )
 from accounts.exceptions import (
     ValidationError,
-    AuthenticationError,
     AlreadyExists,
     NotFound,
-    AccountInactive,
 )
 from music_platform.sanitize import sanitize_text, sanitize_url
 
 
-# ── Helpers ───────────────────────────────────────────────────────────────────
+# Helpers
 
 def make_user(username='testuser', email='test@example.com', password='Test1234', role='user', **kwargs):
     """Factory tạo User cho test."""
@@ -93,9 +88,7 @@ def get_csrf_token(client):
     return client.cookies.get('csrftoken', MagicMock(value='')).value
 
 
-# ═══════════════════════════════════════════════════════════════════════════════
 # SANITIZE TESTS
-# ═══════════════════════════════════════════════════════════════════════════════
 
 class SanitizeTextTest(TestCase):
     """Test input sanitization — Fix R12."""
@@ -133,9 +126,7 @@ class SanitizeTextTest(TestCase):
         self.assertEqual(sanitize_url(''), '')
 
 
-# ═══════════════════════════════════════════════════════════════════════════════
 # VALIDATOR TESTS
-# ═══════════════════════════════════════════════════════════════════════════════
 
 class ValidateRegisterTest(TestCase):
 
@@ -241,9 +232,7 @@ class ValidateChangePasswordTest(TestCase):
         self.assertIn('new_password', ctx.exception.fields)
 
 
-# ═══════════════════════════════════════════════════════════════════════════════
 # SELECTOR TESTS
-# ═══════════════════════════════════════════════════════════════════════════════
 
 class SelectorsTest(TestCase):
 
@@ -300,9 +289,7 @@ class SelectorsTest(TestCase):
         self.assertEqual(user.username, 'alice')
 
 
-# ═══════════════════════════════════════════════════════════════════════════════
 # SERVICE TESTS
-# ═══════════════════════════════════════════════════════════════════════════════
 
 class RegisterServiceTest(TestCase):
 
@@ -353,9 +340,7 @@ class ToggleBlockServiceTest(TestCase):
             toggle_block(self.blocker, uuid.uuid4())
 
 
-# ═══════════════════════════════════════════════════════════════════════════════
 # VIEW TESTS (HTTP Integration)
-# ═══════════════════════════════════════════════════════════════════════════════
 
 class CsrfViewTest(TestCase):
 
@@ -636,9 +621,7 @@ class BlockViewTest(TestCase):
         self.assertEqual(response.status_code, 401)
 
 
-# ═══════════════════════════════════════════════════════════════════════════════
 # DECORATOR TESTS
-# ═══════════════════════════════════════════════════════════════════════════════
 
 class DecoratorTest(TestCase):
 
@@ -689,9 +672,7 @@ class DecoratorTest(TestCase):
         self.assertEqual(response.status_code, 200)
 
 
-# ═══════════════════════════════════════════════════════════════════════════════
 # USER MODEL TESTS
-# ═══════════════════════════════════════════════════════════════════════════════
 
 class UserModelTest(TestCase):
 
@@ -727,3 +708,395 @@ class UserModelTest(TestCase):
         user = make_user('hashtest', 'hash@example.com', 'MyPass123')
         self.assertNotEqual(user.password, 'MyPass123')
         self.assertTrue(user.check_password('MyPass123'))
+
+
+# S5: SESSION REVOCATION TESTS
+
+class SessionRevocationTest(TestCase):
+
+    def setUp(self):
+        self.user = make_user('revoketest', 'revoke@example.com', 'OldPass123!')
+        self.other_user = make_user('otheruser', 'other@example.com', 'OtherPass123!')
+
+    def _login_new_client(self, email: str, password: str) -> Client:
+        c = Client(enforce_csrf_checks=False)
+        res = c.post(
+            '/api/v1/auth/login/',
+            data=json.dumps({'email': email, 'password': password}),
+            content_type='application/json',
+        )
+        self.assertEqual(res.status_code, 200)
+        return c
+
+    def test_change_password_revokes_other_sessions_and_keeps_current(self):
+        from django.contrib.sessions.models import Session
+
+        client_current = self._login_new_client('revoke@example.com', 'OldPass123!')
+        client_other_tab = self._login_new_client('revoke@example.com', 'OldPass123!')
+        client_bystander = self._login_new_client('other@example.com', 'OtherPass123!')
+
+        other_tab_key = client_other_tab.session.session_key
+        bystander_key = client_bystander.session.session_key
+
+        res = client_current.post(
+            '/api/v1/auth/password/change/',
+            data=json.dumps({
+                'old_password': 'OldPass123!',
+                'new_password': 'NewPass456!',
+                'confirm_password': 'NewPass456!',
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(res.status_code, 200)
+
+        # Phiên hiện tại vẫn hợp lệ
+        self.assertEqual(client_current.get('/api/v1/accounts/me/').status_code, 200)
+        # Phiên khác của cùng user đã bị xóa khỏi django_session và trả 401
+        self.assertFalse(Session.objects.filter(session_key=other_tab_key).exists())
+        self.assertEqual(client_other_tab.get('/api/v1/accounts/me/').status_code, 401)
+        # Phiên của user khác không bị ảnh hưởng
+        self.assertTrue(Session.objects.filter(session_key=bystander_key).exists())
+
+    def test_confirm_password_reset_revokes_all_sessions(self):
+        from django.contrib.sessions.models import Session
+        from accounts.models import PasswordResetToken
+        from accounts.services import confirm_password_reset
+
+        c1 = self._login_new_client('revoke@example.com', 'OldPass123!')
+        c2 = self._login_new_client('revoke@example.com', 'OldPass123!')
+        k1, k2 = c1.session.session_key, c2.session.session_key
+
+        reset_token = PasswordResetToken.generate_for(self.user)
+        confirm_password_reset({'token': reset_token.raw_token, 'new_password': 'ResetPass789!'})
+
+        self.assertFalse(Session.objects.filter(session_key__in=[k1, k2]).exists())
+        self.assertEqual(c1.get('/api/v1/accounts/me/').status_code, 401)
+        self.assertEqual(c2.get('/api/v1/accounts/me/').status_code, 401)
+
+    def test_deactivating_user_revokes_all_sessions_via_signal(self):
+        from django.contrib.sessions.models import Session
+
+        c = self._login_new_client('revoke@example.com', 'OldPass123!')
+        key = c.session.session_key
+        self.assertTrue(Session.objects.filter(session_key=key).exists())
+
+        self.user.is_active = False
+        self.user.save(update_fields=['is_active'])
+
+        self.assertFalse(Session.objects.filter(session_key=key).exists())
+        self.assertIn(c.get('/api/v1/accounts/me/').status_code, [401, 403])
+
+
+# S6: RATE LIMIT, INACTIVE ACCOUNT ENUMERATION & ADMIN URL HARDENING TESTS
+
+class AuthSecurityAndRateLimitTest(TestCase):
+
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+        self.client = Client(enforce_csrf_checks=False)
+        self.inactive_user = make_user('locked_u', 'locked@example.com', 'RightPass123!')
+        self.inactive_user.is_active = False
+        self.inactive_user.save(update_fields=['is_active'])
+
+    def tearDown(self):
+        from django.core.cache import cache
+        cache.clear()
+
+    def test_wrong_password_on_inactive_account_matches_nonexistent_email_response(self):
+        res_unknown = self.client.post(
+            '/api/v1/auth/login/',
+            data=json.dumps({'email': 'missing@example.com', 'password': 'WrongPassword1!'}),
+            content_type='application/json',
+        )
+        res_locked_wrong_pw = self.client.post(
+            '/api/v1/auth/login/',
+            data=json.dumps({'email': 'locked@example.com', 'password': 'WrongPassword1!'}),
+            content_type='application/json',
+        )
+        self.assertEqual(res_unknown.status_code, 401)
+        self.assertEqual(res_locked_wrong_pw.status_code, 401)
+        self.assertEqual(res_unknown.json(), res_locked_wrong_pw.json())
+
+        # Chỉ khi nhập đúng mật khẩu mới báo ACCOUNT_INACTIVE (403)
+        res_locked_right_pw = self.client.post(
+            '/api/v1/auth/login/',
+            data=json.dumps({'email': 'locked@example.com', 'password': 'RightPass123!'}),
+            content_type='application/json',
+        )
+        self.assertEqual(res_locked_right_pw.status_code, 403)
+        self.assertEqual(res_locked_right_pw.json()['error']['code'], 'ACCOUNT_INACTIVE')
+
+    def test_login_ratelimit_returns_429_and_respects_cf_connecting_ip(self):
+        from django.test import override_settings
+
+        with override_settings(RATELIMIT_ENABLE=True), \
+             patch('django_ratelimit.core.time.time', return_value=1700000000.0):
+            for _ in range(10):
+                res = self.client.post(
+                    '/api/v1/auth/login/',
+                    data=json.dumps({'email': 'missing@example.com', 'password': 'BadPass1!'}),
+                    content_type='application/json',
+                    HTTP_CF_CONNECTING_IP='203.0.113.10',
+                )
+                self.assertEqual(res.status_code, 401)
+
+            blocked = self.client.post(
+                '/api/v1/auth/login/',
+                data=json.dumps({'email': 'missing@example.com', 'password': 'BadPass1!'}),
+                content_type='application/json',
+                HTTP_CF_CONNECTING_IP='203.0.113.10',
+            )
+            self.assertEqual(blocked.status_code, 429)
+            self.assertEqual(blocked.json()['error']['code'], 'RATE_LIMITED')
+
+            # IP khác không bị ảnh hưởng bởi giới hạn của 203.0.113.10
+            other_ip = self.client.post(
+                '/api/v1/auth/login/',
+                data=json.dumps({'email': 'missing@example.com', 'password': 'BadPass1!'}),
+                content_type='application/json',
+                HTTP_CF_CONNECTING_IP='203.0.113.11',
+            )
+            self.assertEqual(other_ip.status_code, 401)
+
+    def test_register_and_password_reset_ratelimits_return_429(self):
+        from django.test import override_settings
+
+        with override_settings(RATELIMIT_ENABLE=True), \
+             patch('django_ratelimit.core.time.time', return_value=1700000000.0):
+            for i in range(5):
+                res = self.client.post(
+                    '/api/v1/auth/register/',
+                    data=json.dumps({'username': '', 'email': f'u{i}@bad', 'password': '123'}),
+                    content_type='application/json',
+                    HTTP_CF_CONNECTING_IP='203.0.113.20',
+                )
+                self.assertEqual(res.status_code, 400)
+            reg_429 = self.client.post(
+                '/api/v1/auth/register/',
+                data=json.dumps({'username': '', 'email': 'u6@bad', 'password': '123'}),
+                content_type='application/json',
+                HTTP_CF_CONNECTING_IP='203.0.113.20',
+            )
+            self.assertEqual(reg_429.status_code, 429)
+
+            for _ in range(5):
+                res = self.client.post(
+                    '/api/v1/auth/password/reset/request/',
+                    data=json.dumps({'email': 'nobody@example.com'}),
+                    content_type='application/json',
+                    HTTP_CF_CONNECTING_IP='203.0.113.21',
+                )
+                self.assertEqual(res.status_code, 200)
+            req_429 = self.client.post(
+                '/api/v1/auth/password/reset/request/',
+                data=json.dumps({'email': 'nobody@example.com'}),
+                content_type='application/json',
+                HTTP_CF_CONNECTING_IP='203.0.113.21',
+            )
+            self.assertEqual(req_429.status_code, 429)
+
+            for _ in range(10):
+                res = self.client.post(
+                    '/api/v1/auth/password/reset/confirm/',
+                    data=json.dumps({'token': 'invalid-token', 'new_password': 'StrongPass123!'}),
+                    content_type='application/json',
+                    HTTP_CF_CONNECTING_IP='203.0.113.22',
+                )
+                self.assertEqual(res.status_code, 400)
+            conf_429 = self.client.post(
+                '/api/v1/auth/password/reset/confirm/',
+                data=json.dumps({'token': 'invalid-token', 'new_password': 'StrongPass123!'}),
+                content_type='application/json',
+                HTTP_CF_CONNECTING_IP='203.0.113.22',
+            )
+            self.assertEqual(conf_429.status_code, 429)
+
+    def test_ratelimit_fails_open_when_cache_raises(self):
+        from django.test import override_settings
+
+        with override_settings(RATELIMIT_ENABLE=True), \
+             patch('utils.ratelimit_helpers.is_ratelimited', side_effect=ConnectionError('Redis down')):
+            res = self.client.post(
+                '/api/v1/auth/login/',
+                data=json.dumps({'email': 'missing@example.com', 'password': 'BadPass1!'}),
+                content_type='application/json',
+            )
+            self.assertEqual(res.status_code, 401)
+
+    def test_custom_admin_url_path_hides_default_admin_route(self):
+        import importlib
+        from django.test import override_settings
+        from django.urls import clear_url_caches
+        import music_platform.urls as root_urls
+
+        with override_settings(ADMIN_URL_PATH='ops-portal-secret/', ADMIN_ENABLED=True):
+            importlib.reload(root_urls)
+            clear_url_caches()
+            try:
+                res_default = self.client.get('/admin/')
+                self.assertEqual(res_default.status_code, 404)
+
+                res_custom = self.client.get('/ops-portal-secret/login/')
+                self.assertEqual(res_custom.status_code, 200)
+            finally:
+                importlib.reload(root_urls)
+                clear_url_caches()
+
+# 2.9: CODE CLEANLINESS & HARDENING TESTS
+
+class CleanlinessSecurityTest(TestCase):
+
+    def setUp(self):
+        self.client = Client(enforce_csrf_checks=False)
+        self.user = make_user('cleanu', 'clean@example.com', 'TestPass123!')
+
+    def test_password_reset_token_stored_hashed_and_uses_first_frontend_url(self):
+        from django.test import override_settings
+        from accounts.models import PasswordResetToken
+        from accounts.selectors import get_reset_token_by_value
+        from accounts.services import request_password_reset
+
+        with override_settings(FRONTEND_URL='https://playmood.vn/, https://www.playmood.vn'), \
+             patch('django.core.mail.send_mail') as mock_send:
+            request_password_reset({'email': 'clean@example.com'})
+
+        mock_send.assert_called_once()
+        body = mock_send.call_args.kwargs['message']
+        self.assertIn('https://playmood.vn/auth/reset-password/?token=', body)
+        self.assertNotIn('www.playmood.vn', body)
+
+        token_line = [line for line in body.splitlines() if 'reset-password/?token=' in line][0]
+        raw_token = token_line.split('token=', 1)[1].strip()
+
+        db_record = PasswordResetToken.objects.get(user=self.user)
+        self.assertNotEqual(db_record.token, raw_token)
+        self.assertEqual(db_record.token, PasswordResetToken.hash_token(raw_token))
+        self.assertIsNotNone(get_reset_token_by_value(raw_token))
+        self.assertIsNone(get_reset_token_by_value(db_record.token))
+
+    def test_upload_image_verifies_pillow_and_size_limit(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from utils.image_validator import validate_uploaded_image
+        from accounts.exceptions import ValidationError as AppValidationError
+
+        valid_img = make_image_file(name='valid.jpg', fmt='JPEG', size=(16, 16))
+        self.assertEqual(validate_uploaded_image(valid_img), 'jpg')
+
+        fake_jpeg = SimpleUploadedFile('evil.jpg', b'<script>alert(1)</script>', content_type='image/jpeg')
+        with self.assertRaises(AppValidationError):
+            validate_uploaded_image(fake_jpeg)
+
+        self.client.force_login(self.user)
+        res_chat = self.client.post('/api/v1/chat/upload-image/', {'image': fake_jpeg})
+        self.assertEqual(res_chat.status_code, 400)
+        self.assertEqual(res_chat.json()['error']['code'], 'VALIDATION_ERROR')
+
+        # Giả lập file > 5MB để kiểm tra giới hạn kích thước phía server
+        oversized = make_image_file(name='big.jpg', fmt='JPEG', size=(16, 16))
+        oversized.size = 6 * 1024 * 1024
+        with self.assertRaises(AppValidationError):
+            validate_uploaded_image(oversized)
+
+        res_posts = self.client.post(
+            '/api/v1/posts/',
+            {'content': 'post with bad image', 'images': SimpleUploadedFile('bad.png', b'not-an-image', content_type='image/png')},
+        )
+        self.assertEqual(res_posts.status_code, 400)
+        self.assertEqual(res_posts.json()['error']['code'], 'VALIDATION_ERROR')
+
+    def test_shared_handle_exception_hides_raw_internal_error(self):
+        from utils.exceptions import handle_exception
+
+        res = handle_exception(RuntimeError('sensitive postgres connection string'))
+        self.assertEqual(res.status_code, 500)
+        payload = json.loads(res.content)
+        self.assertEqual(payload['error']['code'], 'SERVER_ERROR')
+        self.assertNotIn('sensitive postgres connection string', payload['error']['message'])
+
+    def test_prod_https_defaults_and_http_toggle(self):
+        import importlib
+        import os
+        import sys
+
+        env_defaults = {
+            'SECRET_KEY': 'test-secret-key',
+            'ALLOWED_HOSTS': 'localhost',
+            'CSRF_TRUSTED_ORIGINS': 'https://playmood.example',
+            'FRONTEND_URL': 'https://playmood.example',
+            'CORS_ALLOWED_ORIGINS': 'https://playmood.example',
+            'KAFKA_ENABLED': 'False',
+            'KAFKA_BOOTSTRAP_SERVERS': 'localhost:9092',
+            'CLOUDINARY_PREFIX': 'playmood',
+            'SESSION_COOKIE_AGE': '86400',
+            'RESEND_API_KEY': 'dummy',
+            'DEFAULT_FROM_EMAIL': 'noreply@playmood.local',
+            'RATELIMIT_ENABLE': 'True',
+        }
+        try:
+            with patch.dict(os.environ, {**env_defaults, 'HTTPS_ENABLED': 'True'}, clear=False):
+                sys.modules.pop('music_platform.settings.prod', None)
+                prod_https = importlib.import_module('music_platform.settings.prod')
+                self.assertTrue(prod_https.SESSION_COOKIE_SECURE)
+                self.assertTrue(prod_https.CSRF_COOKIE_SECURE)
+                self.assertEqual(prod_https.SECURE_HSTS_SECONDS, 31536000)
+                self.assertEqual(prod_https.SECURE_PROXY_SSL_HEADER, ('HTTP_X_FORWARDED_PROTO', 'https'))
+                self.assertIn(r'^health/$', prod_https.SECURE_REDIRECT_EXEMPT)
+
+            with patch.dict(os.environ, {**env_defaults, 'HTTPS_ENABLED': 'False'}, clear=False):
+                sys.modules.pop('music_platform.settings.prod', None)
+                prod_http = importlib.import_module('music_platform.settings.prod')
+                self.assertFalse(prod_http.SESSION_COOKIE_SECURE)
+                self.assertFalse(prod_http.CSRF_COOKIE_SECURE)
+                self.assertEqual(prod_http.SECURE_HSTS_SECONDS, 0)
+        finally:
+            sys.modules.pop('music_platform.settings.prod', None)
+
+    def test_build_kafka_client_config_supports_plaintext_and_sasl(self):
+        from django.test import override_settings
+        from music_platform.realtime_bus import build_kafka_client_config
+
+        with override_settings(
+            KAFKA_BOOTSTRAP_SERVERS='192.168.1.40:9092',
+            KAFKA_SECURITY_PROTOCOL='',
+            KAFKA_SASL_USERNAME='',
+            KAFKA_SASL_PASSWORD='',
+            KAFKA_SSL_CA_LOCATION='',
+        ):
+            plain_conf = build_kafka_client_config()
+            self.assertEqual(plain_conf['bootstrap.servers'], '192.168.1.40:9092')
+            self.assertNotIn('security.protocol', plain_conf)
+
+        with override_settings(
+            KAFKA_BOOTSTRAP_SERVERS='192.168.1.40:9092',
+            KAFKA_SECURITY_PROTOCOL='',
+            KAFKA_SASL_MECHANISM='PLAIN',
+            KAFKA_SASL_USERNAME='playmood_kafka',
+            KAFKA_SASL_PASSWORD='secret',
+            KAFKA_SSL_CA_LOCATION='/etc/ssl/ca.pem',
+        ):
+            sasl_conf = build_kafka_client_config()
+            self.assertEqual(sasl_conf['security.protocol'], 'SASL_PLAINTEXT')
+            self.assertEqual(sasl_conf['sasl.mechanism'], 'PLAIN')
+            self.assertEqual(sasl_conf['sasl.username'], 'playmood_kafka')
+            self.assertEqual(sasl_conf['sasl.password'], 'secret')
+            self.assertEqual(sasl_conf['ssl.ca.location'], '/etc/ssl/ca.pem')
+
+    def test_f1_no_channels_dependency_and_csp_header_present(self):
+        from pathlib import Path
+        from django.conf import settings
+
+        web_root = Path(settings.BASE_DIR)
+        for py_file in web_root.rglob('*.py'):
+            rel = py_file.relative_to(web_root).as_posix()
+            if rel.startswith(('staticfiles/', '.venv/', 'venv/')) or rel == 'accounts/tests.py':
+                continue
+            text = py_file.read_text(encoding='utf-8')
+            self.assertNotIn('import channels', text, msg=f'Found channels import in {rel}')
+            self.assertNotIn('from channels', text, msg=f'Found channels import in {rel}')
+
+        res = self.client.get('/health/?type=liveness')
+        self.assertEqual(res.status_code, 200)
+        csp = res.get('Content-Security-Policy', '')
+        self.assertIn("default-src 'self'", csp)
+        self.assertIn("object-src 'none'", csp)

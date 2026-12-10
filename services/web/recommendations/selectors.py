@@ -1,3 +1,4 @@
+# recommendations/selectors.py - Tầng đọc gợi ý bài hát hybrid (đọc cache Redis từ VM2, content-based & collaborative filtering)
 """
 recommendations/selectors.py
 
@@ -18,9 +19,14 @@ Toàn bộ hàm ở đây chỉ ĐỌC dữ liệu, không ghi. Không import tr
 views.py — views chỉ gọi qua các hàm public bên dưới.
 """
 
+import logging
 import math
+import uuid
 
-from django.db.models import Count, Max, Sum
+from django.core.cache import cache
+from django.db.models import Count, Q, Sum
+
+logger = logging.getLogger(__name__)
 
 from music.models import Song, Genre, Like, Rating, ListenHistory
 from music.exceptions import SongNotFound
@@ -42,6 +48,66 @@ GAMMA_POPULARITY = 0.2
 # Số user tương tự tối đa được xét khi tính collaborative filtering
 SIMILAR_USER_CANDIDATE_LIMIT = 200
 SIMILAR_USER_TOP_K = 25
+CONTENT_CANDIDATE_LIMIT = 500
+POPULARITY_CANDIDATE_LIMIT = 200
+HYBRID_FALLBACK_CACHE_TTL = 300  # Cache kết quả fallback Hybrid 5 phút
+
+
+def _parse_valid_uuid_str(value) -> str | None:
+    """Chuẩn hóa UUID hợp lệ sang str; trả None nếu ID không phải UUID (ví dụ 'S0001' từ CSV)."""
+    if value is None:
+        return None
+    try:
+        return str(uuid.UUID(str(value).strip()))
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
+def _get_blocked_user_ids(user_id) -> set:
+    """Lấy tập ID người dùng bị chặn ở cả 2 chiều (chặn mình và mình chặn)."""
+    if not user_id:
+        return set()
+    blocked_ids = set()
+    rows = BlockList.objects.filter(
+        Q(blocked_id=user_id) | Q(blocker_id=user_id)
+    ).values_list('blocker_id', 'blocked_id')
+    uid_str = str(user_id)
+    for blocker_id, target_id in rows:
+        if str(blocker_id) != uid_str:
+            blocked_ids.add(blocker_id)
+        if str(target_id) != uid_str:
+            blocked_ids.add(target_id)
+    return blocked_ids
+
+
+def _get_user_behavior_bundle(user_id) -> tuple[dict, set, dict]:
+    """Đọc vector tương tác, tập song_id loại trừ và ratings_map trong một lượt truy vấn."""
+    weights = {}
+    liked_ids = set(Like.objects.filter(user_id=user_id).values_list('song_id', flat=True))
+    for song_id in liked_ids:
+        weights[song_id] = weights.get(song_id, 0) + LIKE_WEIGHT
+
+    ratings_map = {}
+    for song_id, score in Rating.objects.filter(user_id=user_id).values_list('song_id', 'score'):
+        ratings_map[song_id] = score
+        weights[song_id] = weights.get(song_id, 0) + score
+
+    listen_rows = (
+        ListenHistory.objects.filter(user_id=user_id)
+        .values('song_id')
+        .annotate(cnt=Count('id'))
+    )
+    listened_ids = set()
+    for row in listen_rows:
+        sid = row['song_id']
+        listened_ids.add(sid)
+        capped = min(row['cnt'], LISTEN_CAP)
+        weights[sid] = weights.get(sid, 0) + capped * LISTEN_WEIGHT
+
+    dismissed_ids = set(
+        RecommendationDismissal.objects.filter(user_id=user_id).values_list('song_id', flat=True)
+    )
+    return weights, (listened_ids | liked_ids | dismissed_ids), ratings_map
 
 
 # Vector tương tác & gu nghe
@@ -52,25 +118,7 @@ def _get_interaction_vector(user_id) -> dict:
     bài hát, gộp từ Like (3đ), Rating (1-5đ theo số sao) và ListenHistory
     (1đ/lượt nghe, tối đa 5 lượt/bài).
     """
-    weights = {}
-
-    liked_ids = Like.objects.filter(user_id=user_id).values_list('song_id', flat=True)
-    for song_id in liked_ids:
-        weights[song_id] = weights.get(song_id, 0) + LIKE_WEIGHT
-
-    rated = Rating.objects.filter(user_id=user_id).values_list('song_id', 'score')
-    for song_id, score in rated:
-        weights[song_id] = weights.get(song_id, 0) + score
-
-    listen_counts = (
-        ListenHistory.objects.filter(user_id=user_id)
-        .values('song_id')
-        .annotate(cnt=Count('id'))
-    )
-    for row in listen_counts:
-        capped = min(row['cnt'], LISTEN_CAP)
-        weights[row['song_id']] = weights.get(row['song_id'], 0) + capped * LISTEN_WEIGHT
-
+    weights, _, _ = _get_user_behavior_bundle(user_id)
     return weights
 
 
@@ -121,22 +169,34 @@ def _normalize(scores: dict) -> dict:
 # Content-based
 
 def _content_scores(taste: dict, candidate_qs) -> dict:
-    """Chấm điểm bài hát dựa trên mức trùng khớp genre/artist với gu nghe của user."""
+    """Chấm điểm bài hát dựa trên mức trùng khớp genre/artist với gu nghe (lọc trực tiếp qua SQL thay vì quét full catalog)."""
     genre_w = taste['genre']
     artist_w = taste['artist']
     if not genre_w and not artist_w:
         return {}
 
+    match_filter = Q()
+    if genre_w:
+        match_filter |= Q(genre_id__in=genre_w.keys())
+    if artist_w:
+        match_filter |= Q(artist_id__in=artist_w.keys())
+
+    matched_qs = (
+        candidate_qs.filter(match_filter)
+        .order_by('-is_trending', '-play_count')
+        .values_list('id', 'genre_id', 'artist_id')[:CONTENT_CANDIDATE_LIMIT]
+    )
+
     scores = {}
-    for song in candidate_qs.only('id', 'genre_id', 'artist_id'):
+    for song_id, genre_id, artist_id in matched_qs:
         score = 0.0
-        if song.genre_id and song.genre_id in genre_w:
-            score += genre_w[song.genre_id]
-        if song.artist_id in artist_w:
+        if genre_id and genre_id in genre_w:
+            score += genre_w[genre_id]
+        if artist_id in artist_w:
             # nghệ sĩ trọng số thấp hơn thể loại: thích thể loại thì đổi gu dễ hơn thích 1 nghệ sĩ cụ thể
-            score += artist_w[song.artist_id] * 0.5
+            score += artist_w[artist_id] * 0.5
         if score > 0:
-            scores[song.id] = score
+            scores[song_id] = score
     return scores
 
 
@@ -158,6 +218,7 @@ def _find_similar_users(user_id, my_vector: dict) -> list:
     """
     Tìm user khác từng tương tác (like/rate/nghe) chung ít nhất 1 bài hát
     với target user, xếp hạng theo cosine similarity trên vector tương tác.
+    Gom truy vấn toàn bộ ứng viên bằng user_id__in để tránh N+1.
 
     Returns: list [(other_user_id, similarity, other_vector), ...] giảm dần theo similarity.
     """
@@ -180,9 +241,35 @@ def _find_similar_users(user_id, my_vector: dict) -> list:
         .values_list('user_id', flat=True)[:SIMILAR_USER_CANDIDATE_LIMIT]
     )
 
+    candidate_ids = list(other_user_ids)[:SIMILAR_USER_CANDIDATE_LIMIT]
+    if not candidate_ids:
+        return []
+
+    vectors = {uid: {} for uid in candidate_ids}
+    for uid, song_id in Like.objects.filter(user_id__in=candidate_ids).values_list('user_id', 'song_id'):
+        vec = vectors.get(uid)
+        if vec is not None:
+            vec[song_id] = vec.get(song_id, 0) + LIKE_WEIGHT
+
+    for uid, song_id, score in Rating.objects.filter(user_id__in=candidate_ids).values_list('user_id', 'song_id', 'score'):
+        vec = vectors.get(uid)
+        if vec is not None:
+            vec[song_id] = vec.get(song_id, 0) + score
+
+    listen_rows = (
+        ListenHistory.objects.filter(user_id__in=candidate_ids)
+        .values('user_id', 'song_id')
+        .annotate(cnt=Count('id'))
+    )
+    for row in listen_rows:
+        vec = vectors.get(row['user_id'])
+        if vec is not None:
+            capped = min(row['cnt'], LISTEN_CAP)
+            vec[row['song_id']] = vec.get(row['song_id'], 0) + capped * LISTEN_WEIGHT
+
     similarities = []
-    for other_id in other_user_ids:
-        other_vector = _get_interaction_vector(other_id)
+    for other_id in candidate_ids:
+        other_vector = vectors[other_id]
         sim = _cosine_similarity(my_vector, other_vector)
         if sim > 0:
             similarities.append((other_id, sim, other_vector))
@@ -208,11 +295,20 @@ def _collaborative_scores(user_id, my_vector: dict, exclude_ids: set) -> dict:
 def _reco_reason(song, taste: dict, content_score: float, collab_score: float) -> str:
     if collab_score and collab_score >= content_score:
         return 'Người nghe có gu giống bạn cũng thích bài này'
-    if song.genre_id and taste['genre'].get(song.genre_id):
+    genre_map = taste.get('genre', {})
+    artist_map = taste.get('artist', {})
+    if song.genre_id and (genre_map.get(song.genre_id) or genre_map.get(str(song.genre_id))):
         return f'Vì bạn hay nghe thể loại {song.genre.name}'
-    if taste['artist'].get(song.artist_id):
+    if artist_map.get(song.artist_id) or artist_map.get(str(song.artist_id)):
         return f'Vì bạn hay nghe nghệ sĩ {song.artist.get_display_name()}'
     return 'Đang thịnh hành trên PlayMood'
+
+
+def _build_taste_cache_payload(taste: dict) -> dict:
+    return {
+        'genre': {str(k): float(v) for k, v in taste.get('genre', {}).items()},
+        'artist': {str(k): float(v) for k, v in taste.get('artist', {}).items()},
+    }
 
 
 # Public API
@@ -220,45 +316,52 @@ def _reco_reason(song, taste: dict, content_score: float, collab_score: float) -
 def get_recommendations_for_user(user, page: int = 1, page_size: int = 20) -> dict:
     """
     Gợi ý bài hát hybrid cho 1 user đã đăng nhập.
-    - Ưu tiên 1: Đọc cache đã pre-compute từ VM2 (Recommender qua Redis).
-    - Ưu tiên 2: Fallback về Hybrid / Trending nội bộ nếu chưa có cache.
+    - Ưu tiên 1: Đọc cache đã pre-compute từ VM2 (Recommender qua Redis), lọc UUID hợp lệ.
+    - Ưu tiên 2: Đọc cache fallback Hybrid nội bộ (5 phút) nếu có.
+    - Ưu tiên 3: Tính Hybrid / Trending nội bộ (đã gom N+1) và cache lại 5 phút.
     """
     user_id = user.id
-    exclude_ids = _excluded_song_ids(user_id)
-
-    blocked_artist_ids = set(
-        BlockList.objects.filter(blocked_id=user_id).values_list('blocker_id', flat=True)
-    )
+    my_vector, exclude_ids, viewer_ratings_map = _get_user_behavior_bundle(user_id)
+    blocked_artist_ids = _get_blocked_user_ids(user_id)
 
     base_qs = (
         Song.objects.filter(status=Song.STATUS_PUBLISHED)
         .exclude(id__in=exclude_ids)
         .exclude(artist_id__in=blocked_artist_ids)
     )
+    exclude_ids_str = {str(eid) for eid in exclude_ids}
+    blocked_artist_str = {str(aid) for aid in blocked_artist_ids}
 
     # 1. Kiểm tra cache từ VM2 (Recommender) qua Redis
     cached_song_ids = get_cached_recommendations(user_id)
     if cached_song_ids:
-        # Ép kiểu UUID sang str để so sánh chính xác loại trừ bài đã nghe/like/dismiss
-        exclude_ids_str = {str(eid) for eid in exclude_ids}
-        valid_ids = [str(sid) for sid in cached_song_ids if str(sid) not in exclude_ids_str]
+        valid_ids = []
+        seen_ids = set()
+        for raw_sid in cached_song_ids:
+            norm_sid = _parse_valid_uuid_str(raw_sid)
+            if not norm_sid or norm_sid in exclude_ids_str or norm_sid in seen_ids:
+                continue
+            seen_ids.add(norm_sid)
+            valid_ids.append(norm_sid)
 
         if valid_ids:
             total = len(valid_ids)
             start = (page - 1) * page_size
             page_ids = valid_ids[start:start + page_size]
 
-            # Dùng base_qs để đảm bảo loại bỏ bài bị ẩn và nghệ sĩ bị chặn
+            # Dùng base_qs để đảm bảo loại bỏ bài bị ẩn và nghệ sĩ bị chặn 2 chiều
             songs_map = {
                 str(s.id): s
-                for s in base_qs.filter(id__in=page_ids).select_related('artist', 'genre')
+                for s in base_qs.filter(id__in=page_ids).select_related('artist', 'artist__artist_profile', 'genre')
             }
 
-            items = [
-                _to_reco_item(songs_map[str(i)], {'genre': {}, 'artist': {}}, 1, 1, user)
-                for i in page_ids
-                if str(i) in songs_map
-            ]
+            items = _serialize_reco_page(
+                [(songs_map[str(i)], 1, 1) for i in page_ids if str(i) in songs_map],
+                {'genre': {}, 'artist': {}},
+                user,
+                liked_ids=set(),
+                ratings_map=viewer_ratings_map,
+            )
 
             # Chỉ trả về khi có ít nhất 1 bài hát hợp lệ trên trang này
             if items:
@@ -268,24 +371,61 @@ def get_recommendations_for_user(user, page: int = 1, page_size: int = 20) -> di
                     'source': 'recsys_service',
                 }
 
-    # 2. Nếu không có cache (hoặc cache rỗng), chạy tiếp logic Hybrid nội bộ
-    my_vector = _get_interaction_vector(user_id)
-
+    # 2. Nếu không có cache (hoặc cache không có UUID hợp lệ), kiểm tra cold-start hoặc fallback cache
     if not my_vector:
         # Cold-start: chưa có dữ liệu hành vi -> trending
         start = (page - 1) * page_size
-        trending_qs = base_qs.select_related('artist', 'genre').order_by('-is_trending', '-play_count')
+        trending_qs = base_qs.select_related('artist', 'artist__artist_profile', 'genre').order_by('-is_trending', '-play_count')
         total = trending_qs.count()
-        page_songs = trending_qs[start:start + page_size]
-        items = [
-            _to_reco_item(s, {'genre': {}, 'artist': {}}, 0, 0, user)
-            for s in page_songs
-        ]
+        page_songs = list(trending_qs[start:start + page_size])
+        items = _serialize_reco_page(
+            [(s, 0, 0) for s in page_songs],
+            {'genre': {}, 'artist': {}},
+            user,
+            liked_ids=set(),
+            ratings_map=viewer_ratings_map,
+        )
         return {
             'items': items,
             'pagination': {'page': page, 'page_size': page_size, 'total': total},
             'source': 'trending',
         }
+
+    fallback_cache_key = f'recsys:hybrid_fallback:{user_id}'
+    cached_fallback = None
+    try:
+        cached_fallback = cache.get(fallback_cache_key)
+    except Exception as exc:
+        logger.warning('Lỗi đọc cache fallback Hybrid cho user %s: %s', user_id, exc)
+
+    if isinstance(cached_fallback, dict) and isinstance(cached_fallback.get('ranked'), list):
+        filtered_entries = [
+            entry for entry in cached_fallback['ranked']
+            if entry[0] not in exclude_ids_str and entry[1] not in blocked_artist_str
+        ]
+        if filtered_entries:
+            total = len(filtered_entries)
+            start = (page - 1) * page_size
+            page_entries = filtered_entries[start:start + page_size]
+            page_ids = [entry[0] for entry in page_entries]
+            songs_by_id = {
+                str(s.id): s
+                for s in base_qs.filter(id__in=page_ids).select_related('artist', 'artist__artist_profile', 'genre')
+            }
+            cached_taste = cached_fallback.get('taste') or {'genre': {}, 'artist': {}}
+            items = _serialize_reco_page(
+                [(songs_by_id[sid], c_score, col_score) for sid, _aid, c_score, col_score in page_entries if sid in songs_by_id],
+                cached_taste,
+                user,
+                liked_ids=set(),
+                ratings_map=viewer_ratings_map,
+            )
+            if items:
+                return {
+                    'items': items,
+                    'pagination': {'page': page, 'page_size': page_size, 'total': total},
+                    'source': 'hybrid',
+                }
 
     taste = _taste_profile(my_vector)
 
@@ -294,11 +434,27 @@ def get_recommendations_for_user(user, page: int = 1, page_size: int = 20) -> di
     content = _normalize(content_raw)
     collab = _normalize(collab_raw)
 
-    max_play = base_qs.aggregate(m=Max('play_count'))['m'] or 0
-    popularity = {}
-    if max_play:
-        for song_id, play_count in base_qs.values_list('id', 'play_count'):
-            popularity[song_id] = play_count / max_play
+    top_pop_rows = list(
+        base_qs.order_by('-is_trending', '-play_count')
+        .values_list('id', 'artist_id', 'play_count')[:POPULARITY_CANDIDATE_LIMIT]
+    )
+    artist_by_song = {sid: aid for sid, aid, _ in top_pop_rows}
+    play_counts = {sid: pc for sid, _aid, pc in top_pop_rows}
+    max_play = max(play_counts.values(), default=0)
+
+    extra_ids = (set(content) | set(collab)) - set(play_counts)
+    if extra_ids:
+        for sid, aid, pc in base_qs.filter(id__in=extra_ids).values_list('id', 'artist_id', 'play_count'):
+            play_counts[sid] = pc
+            artist_by_song[sid] = aid
+            if pc > max_play:
+                max_play = pc
+
+    popularity = (
+        {sid: pc / max_play for sid, pc in play_counts.items()}
+        if max_play > 0
+        else {}
+    )
 
     all_ids = set(content) | set(collab) | set(popularity)
     hybrid = {
@@ -311,14 +467,16 @@ def get_recommendations_for_user(user, page: int = 1, page_size: int = 20) -> di
     }
     ranked_ids = sorted(hybrid, key=lambda k: hybrid[k], reverse=True)
 
-    # Nếu hybrid chưa đủ dữ liệu cho tới trang được yêu cầu, lấp đầy bằng trending
-    if len(ranked_ids) < page * page_size:
-        fallback_ids = list(
+    # Nếu hybrid chưa đủ dữ liệu và vẫn còn bài chưa nằm trong top_pop_rows, lấp đầy bằng trending
+    if len(ranked_ids) < page * page_size and len(top_pop_rows) >= POPULARITY_CANDIDATE_LIMIT:
+        fallback_rows = list(
             base_qs.exclude(id__in=ranked_ids)
             .order_by('-is_trending', '-play_count')
-            .values_list('id', flat=True)[: page_size * 2]
+            .values_list('id', 'artist_id')[: page_size * 2]
         )
-        ranked_ids += fallback_ids
+        for sid, aid in fallback_rows:
+            ranked_ids.append(sid)
+            artist_by_song[sid] = aid
 
     total = len(ranked_ids)
     start = (page - 1) * page_size
@@ -326,15 +484,38 @@ def get_recommendations_for_user(user, page: int = 1, page_size: int = 20) -> di
 
     songs_by_id = {
         s.id: s
-        for s in Song.objects.filter(id__in=page_ids).select_related('artist', 'genre')
+        for s in Song.objects.filter(id__in=page_ids).select_related('artist', 'artist__artist_profile', 'genre')
     }
-    items = [
-        _to_reco_item(
-            songs_by_id[i], taste, content_raw.get(i, 0), collab_raw.get(i, 0), user
+
+    # Đảm bảo artist_id có đủ trước khi cache fallback Hybrid 5 phút
+    for sid, song in songs_by_id.items():
+        artist_by_song.setdefault(sid, song.artist_id)
+
+    try:
+        cache_entries = [
+            (
+                str(sid),
+                str(artist_by_song.get(sid, '')),
+                float(content_raw.get(sid, 0)),
+                float(collab_raw.get(sid, 0)),
+            )
+            for sid in ranked_ids[:200]
+        ]
+        cache.set(
+            fallback_cache_key,
+            {'ranked': cache_entries, 'taste': _build_taste_cache_payload(taste)},
+            timeout=HYBRID_FALLBACK_CACHE_TTL,
         )
-        for i in page_ids
-        if i in songs_by_id
-    ]
+    except Exception as exc:
+        logger.warning('Lỗi ghi cache fallback Hybrid cho user %s: %s', user_id, exc)
+
+    items = _serialize_reco_page(
+        [(songs_by_id[i], content_raw.get(i, 0), collab_raw.get(i, 0)) for i in page_ids if i in songs_by_id],
+        taste,
+        user,
+        liked_ids=set(),
+        ratings_map=viewer_ratings_map,
+    )
 
     return {
         'items': items,
@@ -399,6 +580,44 @@ def get_similar_songs(song_id, viewer=None, limit: int = 10) -> list:
     ]
 
 
+def _serialize_reco_page(
+    ordered_songs_with_scores: list,
+    taste: dict,
+    viewer,
+    liked_ids: set | None = None,
+    ratings_map: dict | None = None,
+) -> list:
+    """Serialize danh sách bài hát gợi ý theo lô, tránh N+1 từ Song.to_dict(include_viewer_state=True)."""
+    if not ordered_songs_with_scores:
+        return []
+
+    is_auth = bool(viewer and getattr(viewer, 'id', None) and viewer.is_authenticated)
+    song_ids = [s.id for s, _c, _col in ordered_songs_with_scores]
+
+    if is_auth:
+        if liked_ids is None:
+            liked_ids = set(
+                Like.objects.filter(user_id=viewer.id, song_id__in=song_ids).values_list('song_id', flat=True)
+            )
+        if ratings_map is None:
+            ratings_map = dict(
+                Rating.objects.filter(user_id=viewer.id, song_id__in=song_ids).values_list('song_id', 'score')
+            )
+    else:
+        liked_ids = set()
+        ratings_map = {}
+
+    items = []
+    for song, content_score, collab_score in ordered_songs_with_scores:
+        data = song.to_dict(viewer=viewer, include_stats=False, include_viewer_state=False)
+        if is_auth:
+            data['is_liked'] = song.id in liked_ids
+            data['my_rating'] = ratings_map.get(song.id)
+        data['recommendation_reason'] = _reco_reason(song, taste, content_score, collab_score)
+        items.append(data)
+    return items
+
+
 def _to_reco_item(song, taste: dict, content_score: float, collab_score: float, viewer) -> dict:
     data = song.to_dict(viewer=viewer, include_stats=False, include_viewer_state=True)
     data['recommendation_reason'] = _reco_reason(song, taste, content_score, collab_score)
@@ -417,11 +636,7 @@ def get_recommended_artists(user, limit: int = 10) -> list:
     """
     user_id = user.id
 
-    blocked_artist_ids = set(
-        BlockList.objects.filter(blocked_id=user_id).values_list('blocker_id', flat=True)
-    ) | set(
-        BlockList.objects.filter(blocker_id=user_id).values_list('blocked_id', flat=True)
-    )
+    blocked_artist_ids = _get_blocked_user_ids(user_id)
 
     # Tính điểm cho từng artist dựa trên tương tác
     artist_scores: dict = {}
@@ -488,11 +703,7 @@ def get_recommended_playlists(user, limit: int = 10) -> list:
     user_id = user.id
     my_vector = _get_interaction_vector(user_id)
 
-    blocked_user_ids = set(
-        BlockList.objects.filter(blocked_id=user_id).values_list('blocker_id', flat=True)
-    ) | set(
-        BlockList.objects.filter(blocker_id=user_id).values_list('blocked_id', flat=True)
-    )
+    blocked_user_ids = _get_blocked_user_ids(user_id)
 
     # related_name trên PlaylistSong.playlist FK là 'playlist_songs'
     base_qs = (
@@ -651,11 +862,7 @@ def get_songs_for_mood(mood_type_id, user=None, page: int = 1, limit: int = 20) 
     if user_id:
         exclude_ids = _excluded_song_ids(user_id)
 
-    blocked_artist_ids: set = set()
-    if user_id:
-        blocked_artist_ids = set(
-            BlockList.objects.filter(blocked_id=user_id).values_list('blocker_id', flat=True)
-        )
+    blocked_artist_ids: set = _get_blocked_user_ids(user_id) if user_id else set()
 
     base_qs = (
         Song.objects.filter(status=Song.STATUS_PUBLISHED)
@@ -758,13 +965,7 @@ def get_playlists_for_mood(mood_type_id, user=None, page: int = 1, limit: int = 
     viewer = user if getattr(user, 'is_authenticated', False) else None
     user_id = viewer.id if viewer else None
 
-    blocked_user_ids: set = set()
-    if user_id:
-        blocked_user_ids = set(
-            BlockList.objects.filter(blocked_id=user_id).values_list('blocker_id', flat=True)
-        ) | set(
-            BlockList.objects.filter(blocker_id=user_id).values_list('blocked_id', flat=True)
-        )
+    blocked_user_ids: set = _get_blocked_user_ids(user_id) if user_id else set()
 
     base_qs = (
         Playlist.objects.filter(is_public=True)
@@ -801,7 +1002,6 @@ def get_playlists_for_mood(mood_type_id, user=None, page: int = 1, limit: int = 
         fallback_limit = limit - len(playlists)
         
         seen_ids = [p.id for p in all_matched] # Exclude all matched, not just current page
-        from django.db.models import Count as _Count2
         extras = list(
             base_qs.exclude(id__in=seen_ids)
             .order_by('-created_at')[fallback_offset : fallback_offset + fallback_limit]

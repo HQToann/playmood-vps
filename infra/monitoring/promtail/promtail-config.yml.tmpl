@@ -1,0 +1,43 @@
+# infra/monitoring/promtail/promtail-config.yml.tmpl - Mẫu cấu hình Promtail thu thập log Docker, K3s Pods và backup trên từng VM
+
+server:
+  http_listen_port: 0
+  grpc_listen_port: 0
+
+positions:
+  filename: /tmp/promtail-positions.yaml
+
+clients:
+  - url: http://__MONITORING_IP__:3100/loki/api/v1/push
+
+scrape_configs:
+  - job_name: docker_containers
+    static_configs:
+      - targets: [localhost]
+        labels:
+          job: docker
+          vm: __VM_ROLE__
+          host: __HOST_NAME__
+          __path__: /var/lib/docker/containers/*/*-json.log
+    pipeline_stages:
+      - docker: {}
+
+  - job_name: k3s_playmood_pods
+    static_configs:
+      - targets: [localhost]
+        labels:
+          job: k3s-pods
+          vm: __VM_ROLE__
+          host: __HOST_NAME__
+          __path__: /var/log/pods/playmood_*/*/*.log
+    pipeline_stages:
+      - cri: {}
+
+  - job_name: pg_backup_logs
+    static_configs:
+      - targets: [localhost]
+        labels:
+          job: pg-backup
+          vm: __VM_ROLE__
+          host: __HOST_NAME__
+          __path__: /var/log/playmood-pg-backup.log

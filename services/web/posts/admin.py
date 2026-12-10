@@ -1,3 +1,4 @@
+# posts/admin.py - Đăng ký giao diện quản trị Django Admin cho Post, PostMedia, PostReaction và Comment
 from django.contrib import admin
 from .models import Post, PostMedia, PostReaction, Comment
 

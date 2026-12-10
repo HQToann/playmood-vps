@@ -1,3 +1,4 @@
+# playlists/apps.py - Khai báo cấu hình ứng dụng Django cho app playlists
 from django.apps import AppConfig
 
 

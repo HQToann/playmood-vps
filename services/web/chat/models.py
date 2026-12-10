@@ -1,3 +1,4 @@
+# chat/models.py - Models Conversation và Message (hỗ trợ văn bản, ảnh và chia sẻ bài hát/album/playlist/bài viết)
 import uuid
 from django.db import models
 from accounts.models import User

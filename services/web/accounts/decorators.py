@@ -1,4 +1,4 @@
-# accounts/decorators.py
+# accounts/decorators.py - Các decorator kiểm tra đăng nhập và phân quyền (@require_auth, @require_artist, @require_admin)
 # Decorators xác thực và phân quyền.
 
 # Dùng trong views để kiểm soát quyền truy cập:
@@ -17,7 +17,6 @@
 
 from functools import wraps
 from django.http import JsonResponse
-from django.views.decorators.csrf import csrf_protect as django_csrf_protect
 
 
 def require_auth(view_func):
@@ -144,4 +143,4 @@ def require_admin(view_func):
         return view_func(request, *args, **kwargs)
     
     
-    return wrapper
+    return wrapper

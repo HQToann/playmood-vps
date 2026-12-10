@@ -1,3 +1,4 @@
+# accounts/validators.py - Kiểm tra và làm sạch dữ liệu đầu vào cho đăng ký, đăng nhập, cập nhật hồ sơ và mật khẩu
 """
 accounts/validators.py
 
@@ -14,6 +15,7 @@ Mọi trường text public phải qua sanitize_text()
 import re
 from music_platform.sanitize import sanitize_text
 from accounts.exceptions import ValidationError
+from utils.image_validator import validate_uploaded_image
 
 USERNAME_MIN = 3
 USERNAME_MAX = 20
@@ -290,6 +292,14 @@ def validate_id_card_upload(files: dict) -> None:
             errors['id_card_image'] = ['Chỉ nhận file JPG, PNG hoặc PDF']
         elif f.size > MAX_ID_CARD_SIZE:
             errors['id_card_image'] = ['File tối đa 10MB']
+        elif f.content_type != 'application/pdf':
+            validate_uploaded_image(
+                f,
+                field_name='id_card_image',
+                max_size=MAX_ID_CARD_SIZE,
+                allowed_content_types={'image/jpeg', 'image/jpg', 'image/png'},
+                allowed_formats={'JPEG', 'PNG'},
+            )
 
     if errors:
         raise ValidationError('File không hợp lệ', fields=errors)

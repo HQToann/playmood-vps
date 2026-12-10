@@ -1,7 +1,5 @@
-
-// ═══════════════════════════════════════════════════════
+// static/js/main.js - Các tiện ích toàn cục (error guard, CSRF getCookie, helper UI dùng chung toàn site)
 // GLOBAL ERROR GUARD - Ngăn lỗi JS lan rộng trên toàn site
-// ═══════════════════════════════════════════════════════
 window.addEventListener('error', function(e) {
     if (e.message && (
         e.message.includes('null') ||
@@ -14,11 +12,9 @@ window.addEventListener('error', function(e) {
     }
 });
 
-// ═══════════════════════════════════════════════════════
 // GLOBAL MODAL BACKDROP CLEANUP
 // Fix lỗi màn hình đen khi đóng Modal trong khi Chat popup đang mở.
 // Bootstrap không tự xóa backdrop nếu có nhiều lớp overlay.
-// ═══════════════════════════════════════════════════════
 document.addEventListener('hidden.bs.modal', function () {
     // Nếu không còn modal nào đang mở → dọn dẹp backdrop bị kẹt
     if (!document.querySelector('.modal.show')) {
@@ -47,10 +43,204 @@ window.pmReload = function() {
     }
 };
 
+// Managed WebSocket wrapper: tự động reconnect với exponential backoff, bỏ qua close sạch hoặc lỗi auth 4001/4003
+window.pmCreateManagedWebSocket = function(url, options = {}) {
+    const baseDelay = options.baseDelay || 1000;
+    const maxDelay = options.maxDelay || 30000;
+    const authCloseCodes = new Set(options.authCloseCodes || [4001, 4003]);
+    let socket = null;
+    let attempt = 0;
+    let reconnectTimer = null;
+    let heartbeatTimer = null;
+    let closedManually = false;
+
+    function stopHeartbeat() {
+        if (heartbeatTimer) {
+            clearInterval(heartbeatTimer);
+            heartbeatTimer = null;
+        }
+    }
+
+    function clearTimers() {
+        if (reconnectTimer) {
+            clearTimeout(reconnectTimer);
+            reconnectTimer = null;
+        }
+        stopHeartbeat();
+    }
+
+    function connect() {
+        if (closedManually) return;
+        const ws = new WebSocket(url);
+        socket = ws;
+
+        ws.onopen = function(e) {
+            attempt = 0;
+            stopHeartbeat();
+            if (options.heartbeatIntervalMs && options.heartbeatPayload) {
+                heartbeatTimer = setInterval(() => {
+                    if (socket && socket.readyState === WebSocket.OPEN) {
+                        socket.send(JSON.stringify(options.heartbeatPayload));
+                    }
+                }, options.heartbeatIntervalMs);
+            }
+            if (typeof options.onopen === 'function') options.onopen(e, ws);
+        };
+
+        ws.onmessage = function(e) {
+            if (typeof options.onmessage === 'function') options.onmessage(e, ws);
+        };
+
+        ws.onerror = function(err) {
+            if (typeof options.onerror === 'function') options.onerror(err, ws);
+        };
+
+        ws.onclose = function(e) {
+            stopHeartbeat();
+            if (typeof options.onclose === 'function') options.onclose(e, ws);
+            if (closedManually || e.wasClean || authCloseCodes.has(e.code)) {
+                return;
+            }
+            const delay = Math.min(maxDelay, baseDelay * Math.pow(2, attempt)) + Math.floor(Math.random() * 500);
+            attempt += 1;
+            reconnectTimer = setTimeout(connect, delay);
+        };
+    }
+
+    connect();
+
+    return {
+        send(data) {
+            if (socket && socket.readyState === WebSocket.OPEN) {
+                socket.send(data);
+            }
+        },
+        close(code, reason) {
+            closedManually = true;
+            clearTimers();
+            if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) {
+                socket.close(code, reason);
+            }
+        },
+        get readyState() {
+            if (socket) return socket.readyState;
+            return reconnectTimer ? WebSocket.CONNECTING : WebSocket.CLOSED;
+        },
+    };
+};
+
 // main.js
 // Common JS code for PlayMood
 
 document.addEventListener('DOMContentLoaded', () => {
+    const protocol = window.location.protocol === 'https:' ? 'wss://' : 'ws://';
+    if (!(window.__pmOnlineUserIds instanceof Set)) {
+        window.__pmOnlineUserIds = new Set();
+    }
+
+    function connectNotifSocket() {
+        if (window.pmNotifManaged) return window.pmNotifManaged;
+        window.pmNotifManaged = window.pmCreateManagedWebSocket(
+            protocol + window.location.host + '/ws/notifications/',
+            {
+                onmessage(e) {
+                    const data = JSON.parse(e.data);
+                    if (data.message === 'new_notification') {
+                        const notif = data.notification;
+
+                        // Cập nhật số đếm chuông
+                        document.querySelectorAll('.bell-badge').forEach(b => {
+                            let count = parseInt(b.textContent) || 0;
+                            count += 1;
+                            b.textContent = count > 99 ? '99+' : count;
+                            b.style.display = 'inline-block';
+
+                            const icon = b.parentElement.querySelector('i');
+                            if (icon) {
+                                icon.classList.remove('bi-bell');
+                                icon.classList.add('bi-bell-fill', 'text-white');
+                            }
+                        });
+
+                        // Hiển thị Toast
+                        if (window.showToast) {
+                            let shortMsg = notif.message.length > 50 ? notif.message.substring(0, 47) + '...' : notif.message;
+                            window.showToast(shortMsg, true);
+                        }
+                    } else if (data.message === 'new_chat_message') {
+                        const notif = data.notification;
+                        if (window.showToast) {
+                            // Chat notification dùng isHtml=true vì đây là nội dung tin cậy nội bộ
+                            window.showToast(`<strong>${notif.title}</strong><br>${notif.message}`, true, true);
+                        }
+                    }
+                },
+                onerror(err) {
+                    console.error('Notification WebSocket error:', err);
+                },
+                onclose(e) {
+                    if (!e.wasClean && e.code !== 4001 && e.code !== 4003) {
+                        console.warn('WebSocket thông báo bị đứt, đang tự động kết nối lại...');
+                    }
+                },
+            }
+        );
+        return window.pmNotifManaged;
+    }
+
+    function connectGlobalPresenceSocket() {
+        if (window.pmGlobalPresenceManaged) return window.pmGlobalPresenceManaged;
+        window.pmGlobalPresenceManaged = window.pmCreateManagedWebSocket(
+            protocol + window.location.host + '/ws/chat/global/',
+            {
+                heartbeatIntervalMs: 25000,
+                heartbeatPayload: { type: 'heartbeat' },
+                onmessage(e) {
+                    let data;
+                    try {
+                        data = JSON.parse(e.data);
+                    } catch (_) {
+                        return;
+                    }
+                    if (data.type === 'presence_snapshot' && Array.isArray(data.online_user_ids)) {
+                        window.__pmOnlineUserIds = new Set(data.online_user_ids.map(String));
+                        window.__pmPresenceReady = true;
+                        window.dispatchEvent(new CustomEvent('playmood:presence_snapshot', {
+                            detail: { onlineUserIds: Array.from(window.__pmOnlineUserIds) },
+                        }));
+                    } else if (data.type === 'presence_update' && data.user_id !== undefined) {
+                        const uid = String(data.user_id);
+                        const isOnline = data.status === 'online';
+                        if (isOnline) {
+                            window.__pmOnlineUserIds.add(uid);
+                        } else {
+                            window.__pmOnlineUserIds.delete(uid);
+                        }
+                        window.__pmPresenceReady = true;
+                        window.dispatchEvent(new CustomEvent('playmood:presence_update', {
+                            detail: { user_id: uid, status: data.status },
+                        }));
+                    }
+                },
+                onerror(err) {
+                    console.error('Global Presence WebSocket error:', err);
+                },
+            }
+        );
+        return window.pmGlobalPresenceManaged;
+    }
+
+    function startRealtimeSockets() {
+        if (window.__pmRealtimeBootstrapped) return;
+        window.__pmRealtimeBootstrapped = true;
+        connectNotifSocket();
+        connectGlobalPresenceSocket();
+    }
+
+    if (window.CURRENT_USER_AUTHENTICATED === true) {
+        startRealtimeSockets();
+    }
+
     // 1. Fetch unread notifications count globally
     fetch('/api/v1/notifications/unread-count/', {
         headers: { 'Accept': 'application/json' }
@@ -60,6 +250,7 @@ document.addEventListener('DOMContentLoaded', () => {
         throw new Error('Not authenticated');
     })
     .then(data => {
+        startRealtimeSockets();
         const count = data.data?.unread_count || 0;
         document.querySelectorAll('.bell-badge').forEach(b => {
             b.textContent = count > 99 ? '99+' : count;
@@ -88,61 +279,6 @@ document.addEventListener('DOMContentLoaded', () => {
     .catch(() => {
         // Do nothing if not authenticated
     });
-
-    // 2. Thiết lập Real-time WebSocket cho Thông báo
-    const protocol = window.location.protocol === 'https:' ? 'wss://' : 'ws://';
-
-    function connectNotifSocket() {
-        const socket = new WebSocket(protocol + window.location.host + '/ws/notifications/');
-
-        socket.onmessage = function(e) {
-            const data = JSON.parse(e.data);
-            if (data.message === 'new_notification') {
-                const notif = data.notification;
-
-                // Cập nhật số đếm chuông
-                document.querySelectorAll('.bell-badge').forEach(b => {
-                    let count = parseInt(b.textContent) || 0;
-                    count += 1;
-                    b.textContent = count > 99 ? '99+' : count;
-                    b.style.display = 'inline-block';
-
-                    const icon = b.parentElement.querySelector('i');
-                    if (icon) {
-                        icon.classList.remove('bi-bell');
-                        icon.classList.add('bi-bell-fill', 'text-white');
-                    }
-                });
-
-                // Hiển thị Toast
-                if (window.showToast) {
-                    let shortMsg = notif.message.length > 50 ? notif.message.substring(0, 47) + '...' : notif.message;
-                    window.showToast(shortMsg, true);
-                }
-            } else if (data.message === 'new_chat_message') {
-                const notif = data.notification;
-                if (window.showToast) {
-                    // Chat notification dùng isHtml=true vì đây là nội dung tin cậy nội bộ
-                    window.showToast(`<strong>${notif.title}</strong><br>${notif.message}`, true, true);
-                }
-            }
-        };
-
-        socket.onerror = function(err) {
-            console.error('Notification WebSocket error:', err);
-        };
-
-        socket.onclose = function(e) {
-            if (!e.wasClean) {
-                console.warn('WebSocket thông báo bị đứt, thử kết nối lại sau 3s...');
-                setTimeout(connectNotifSocket, 3000);
-            }
-        };
-
-        return socket;
-    }
-
-    connectNotifSocket();
 });
 
 
@@ -167,6 +303,8 @@ async function handleLogout(event) {
         });
         
         if (response.ok) {
+            if (window.pmNotifManaged) window.pmNotifManaged.close(1000, 'logout');
+            if (window.pmGlobalPresenceManaged) window.pmGlobalPresenceManaged.close(1000, 'logout');
             window.location.href = '/auth/login/';
         } else {
             console.error('Logout failed');

@@ -1,3 +1,4 @@
+# social/apps.py - Khai báo cấu hình ứng dụng Django cho app social
 from django.apps import AppConfig
 
 

@@ -1,3 +1,4 @@
+// static/js/notifications.js - Logic kết nối WebSocket thông báo real-time và quản lý danh sách thông báo
 /**
  * notifications.js
  * Kết nối toàn bộ giao diện trang thông báo với backend API.

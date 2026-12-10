@@ -1,3 +1,4 @@
+# posts/urls.py - Định tuyến REST API cho module bài viết (/api/v1/posts/)
 from django.urls import path
 from . import views
 

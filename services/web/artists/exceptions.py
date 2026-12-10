@@ -1,3 +1,4 @@
+# artists/exceptions.py - Custom exceptions cho nghiệp vụ hồ sơ nghệ sĩ (404, 409, 403)
 """
 artists/exceptions.py
 

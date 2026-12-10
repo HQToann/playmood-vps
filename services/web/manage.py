@@ -1,4 +1,6 @@
 #!/usr/bin/env python
+# services/web/manage.py - Công cụ dòng lệnh quản trị Django (migrate, runserver, collectstatic, test)
+
 """Django's command-line utility for administrative tasks."""
 import os
 import sys

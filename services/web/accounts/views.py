@@ -1,3 +1,4 @@
+# accounts/views.py - Tầng HTTP xử lý các endpoint xác thực và quản lý tài khoản người dùng
 """
 accounts/views.py
 
@@ -19,12 +20,15 @@ import logging
 from django.http import JsonResponse
 from django.views import View
 from django.utils.decorators import method_decorator
-from django.views.decorators.csrf import csrf_protect, ensure_csrf_cookie, csrf_exempt
+from django.views.decorators.csrf import csrf_protect, ensure_csrf_cookie
 
 from django.db import connection
 from django.core.cache import cache
 
 from accounts.decorators import require_auth, require_admin
+from utils.exceptions import handle_exception as _handle_exception
+from utils.image_validator import validate_uploaded_image
+from utils.ratelimit_helpers import safe_ratelimit
 from accounts.validators import (
     validate_register,
     validate_login,
@@ -57,14 +61,7 @@ from accounts.selectors import (
     get_my_verification,
     list_pending_verifications,
 )
-from accounts.exceptions import (
-    ValidationError,
-    AuthenticationError,
-    PermissionDenied,
-    NotFound,
-    AlreadyExists,
-    AccountInactive,
-)
+from accounts.exceptions import ValidationError
 
 logger = logging.getLogger(__name__)
 
@@ -74,82 +71,6 @@ def _json_body(request) -> dict:
         return json.loads(request.body or '{}')
     except (json.JSONDecodeError, ValueError):
         return {}
-    
-def _handle_exception(e: Exception) -> JsonResponse:
-    """
-    Map exception nghiệp vụ sang HTTP response.
-    Dùng chung cho mọi view trong app này.
-    """
-
-    if isinstance(e, ValidationError):
-        return JsonResponse(
-            {
-                'success': False,
-                'error': {
-                    'code': 'VALIDATION_ERROR',
-                    'message': e.message,
-                    'fields': e.fields
-                }
-            },
-            status=400,
-        )
-    if isinstance(e, AuthenticationError):
-        return JsonResponse (
-            {
-                'success': False,
-                'error': {
-                    'code': e.error_code,
-                    'message': e.message
-                }
-            },
-            status=401,
-        )
-    if isinstance(e, (PermissionDenied, AccountInactive)):
-        return JsonResponse(
-            {
-                'success': False,
-                'error': {
-                    'code': e.error_code,
-                    'message': e.message
-                }
-            },
-            status=403,
-        )
-    if isinstance(e, NotFound):
-        return JsonResponse (
-            {
-                'success': False,
-                'error': {
-                    'code': 'NOT_FOUND',
-                    'message': e.message
-                }
-            },
-            status=404,
-        )
-    if isinstance(e, AlreadyExists):
-        return JsonResponse(
-            {
-                'success': False,
-                'error': {
-                    'code': 'ALREADY_EXISTS',
-                    'message': e.message,
-                }
-            },
-            status=409,
-        )
-    
-    # Lỗi không mong đợi
-    logger.exception('Unhandled exception: %s', e)
-    return JsonResponse(
-        {
-            'success': False,
-            'error': {
-                'code': 'SERVER_ERROR',
-                'message': 'Lỗi server',
-            }
-        },
-        status=500,
-    )
 
 # Auth View
 @method_decorator(ensure_csrf_cookie, name='dispatch')
@@ -171,6 +92,7 @@ class CsrfView(View):
 class RegisterView(View):
     """POST api/v1/auth/register/ - Đăng ký tài khoản mới."""
 
+    @method_decorator(safe_ratelimit(group='auth_register', key='ip', rate='5/m', method='POST', block=True))
     def post(self, request):
         try:
             data = _json_body(request)
@@ -190,6 +112,7 @@ class RegisterView(View):
 class LoginView(View):
     """POST /api/v1/auth/login/ - Đăng nhập."""
 
+    @method_decorator(safe_ratelimit(group='auth_login', key='ip', rate='10/m', method='POST', block=True))
     def post(self, request):
         try:
             data = _json_body(request)
@@ -251,6 +174,7 @@ class ChangePasswordView(View):
 class PasswordResetRequestView(View):
     """POST /api/v1/auth/password/reset/request/ — Gửi email đặt lại mật khẩu."""
 
+    @method_decorator(safe_ratelimit(group='auth_reset_request', key='ip', rate='5/m', method='POST', block=True))
     def post(self, request):
         try:
             data = _json_body(request)
@@ -269,6 +193,7 @@ class PasswordResetRequestView(View):
 class PasswordResetConfirmView(View):
     """POST /api/v1/auth/password/reset/confirm/ — Đặt lại mật khẩu bằng token."""
 
+    @method_decorator(safe_ratelimit(group='auth_reset_confirm', key='ip', rate='10/m', method='POST', block=True))
     def post(self, request):
         try:
             data = _json_body(request)
@@ -344,33 +269,9 @@ class ImageUploadView(View):
             avatar_file = request.FILES.get('avatar')
             cover_file = request.FILES.get('cover')
 
-            allowed_types = {'image/jpg', 'image/jpeg', 'image/png', 'image/webp', 'image/gif'}
-            max_size = 5 * 1024 * 1024
-
             for file_field, file_obj in [('avatar', avatar_file), ('cover', cover_file)]:
                 if file_obj:
-                    if file_obj.content_type not in allowed_types:
-                        return JsonResponse(
-                            {
-                                'success': False,
-                                'error': {
-                                    'code': 'VALIDATION_ERROR',
-                                    'fields': {file_field: ['Chỉ chấp nhận JPEG, PNG, WEBP, GIF']},
-                                }
-                            },
-                            status=400,
-                        )
-                    if file_obj.size > max_size:
-                        return JsonResponse(
-                            {
-                                'success': False,
-                                'error': {
-                                    'code': 'VALIDATION_ERROR',
-                                    'fields': {file_field: ['File tối đa 5 MB']},
-                                }
-                            },
-                            status=400,
-                        )
+                    validate_uploaded_image(file_obj, field_name=file_field)
             
             # Since update_avatar is now update_images, we need to call update_images
             from accounts.services import update_images

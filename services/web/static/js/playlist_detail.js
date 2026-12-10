@@ -1,3 +1,4 @@
+// static/js/playlist_detail.js - Logic xem chi tiết playlist, phát nhạc, thêm/xóa và sắp xếp thứ tự bài hát
 document.addEventListener('DOMContentLoaded', function() {
     // Helper để lấy CSRF token
     function getCookie(name) {

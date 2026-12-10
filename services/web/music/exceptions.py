@@ -1,3 +1,4 @@
+# music/exceptions.py - Custom exceptions cho nghiệp vụ bài hát, thể loại, bình luận và báo cáo vi phạm
 """
 music/exceptions.py
 

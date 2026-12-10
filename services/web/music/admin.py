@@ -1,8 +1,9 @@
+# music/admin.py - Đăng ký giao diện Django Admin cho Genre, Song, Comment, Report, Like, Rating và ListenHistory
 """music/admin.py"""
 from django.contrib import admin
 from django.contrib.admin import ModelAdmin
 from django.utils.html import format_html
-from music.models import Genre, Song, Like, Rating, Comment, CommentLike, ListenHistory, Report
+from music.models import Genre, Song, Like, Rating, Comment, ListenHistory, Report
 
 
 @admin.register(Genre)

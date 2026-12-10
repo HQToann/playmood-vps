@@ -1,3 +1,5 @@
+# Kiểm thử + pip-audit, sau đó build Docker image playmood-web theo commit SHA, import vào K3s containerd và rollout deployment trên vm1
+
 name: Deploy web
 
 on:
@@ -17,13 +19,80 @@ concurrency:
 env:
   NS: playmood
   DEPLOY: playmood-web
+  IMAGE_REPO: playmood-web
+  IMAGE_TAG: ${{ github.sha }}
 
 jobs:
+  test:
+    runs-on: [self-hosted, vm1]
+    timeout-minutes: 20
+    steps:
+      - name: 1. Checkout mã nguồn web
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            services/web
+          sparse-checkout-cone-mode: true
+
+      - name: 2. Kiểm tra Dockerfile Web
+        id: code
+        run: |
+          if [ -f services/web/Dockerfile ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "Chưa có services/web/Dockerfile, bỏ qua test/deploy."
+          fi
+
+      - name: 3. Chạy pip-audit, Django check & unit tests (chặn deploy nếu lỗi)
+        if: steps.code.outputs.ready == 'true'
+        run: |
+          docker run --rm \
+            -v "$PWD/services/web:/app" \
+            -w /app \
+            -e SECRET_KEY="ci-test-dummy-secret-key-not-for-production" \
+            -e DEBUG="False" \
+            -e ALLOWED_HOSTS="*" \
+            -e CSRF_TRUSTED_ORIGINS="http://localhost" \
+            -e FRONTEND_URL="http://localhost:3000" \
+            -e CORS_ALLOWED_ORIGINS="http://localhost:3000" \
+            -e KAFKA_ENABLED="False" \
+            -e KAFKA_BOOTSTRAP_SERVERS="localhost:9092" \
+            -e CLOUDINARY_PREFIX="playmood" \
+            -e CLOUDINARY_URL="cloudinary://123456789:dummysecret@dummycloud" \
+            -e SESSION_COOKIE_AGE="86400" \
+            -e RESEND_API_KEY="dummy-resend-key" \
+            -e DEFAULT_FROM_EMAIL="noreply@playmood.local" \
+            -e RATELIMIT_ENABLE="False" \
+            -e ADMIN_URL_PATH="admin/" \
+            python:3.11-slim sh -c '
+              set -e
+              pip install --no-cache-dir -r requirements.txt pip-audit
+              pip-audit -r requirements.txt
+              python -m compileall -q .
+              python manage.py check
+              python manage.py test \
+                accounts.tests.SanitizeTextTest \
+                accounts.tests.SessionRevocationTest \
+                accounts.tests.AuthSecurityAndRateLimitTest \
+                accounts.tests.CleanlinessSecurityTest \
+                accounts.tests.LoginViewTest \
+                accounts.tests.DecoratorTest \
+                notifications \
+                social.tests.ToggleFollowServiceTest.test_follow_artist_sends_single_notification_without_duplicate_kafka_push \
+                music.tests.SongPlayRateLimitTest \
+                chat \
+                posts \
+                recommendations \
+                -v 2
+            '
+
   deploy:
+    needs: test
     runs-on: [self-hosted, vm1]
     timeout-minutes: 30
     steps:
-      - name: 1. Checkout mã nguồn (chỉ lấy thư mục web)
+      - name: 1. Checkout mã nguồn (chỉ lấy thư mục web & k3s/web)
         uses: actions/checkout@v4
         with:
           sparse-checkout: |
@@ -41,29 +110,28 @@ jobs:
             echo "Chưa có services/web/Dockerfile, bỏ qua deploy."
           fi
 
-      - name: 3. Build Docker Image Web
+      - name: 3. Build Docker Image Web (tag theo commit SHA)
         if: steps.code.outputs.ready == 'true'
         run: |
-          echo "==> Đang build image playmood-web:latest..."
-          docker build -t playmood-web:latest services/web/
+          echo "==> Đang build image ${IMAGE_REPO}:${IMAGE_TAG}..."
+          docker build -t "${IMAGE_REPO}:${IMAGE_TAG}" -t "${IMAGE_REPO}:latest" services/web/
 
       - name: 4. Import Image Web vào K3s containerd
         if: steps.code.outputs.ready == 'true'
         run: |
-          echo "==> Đang import playmood-web vào K3s containerd..."
-          docker save playmood-web:latest | sudo k3s ctr images import -
+          echo "==> Đang import ${IMAGE_REPO}:${IMAGE_TAG} vào K3s containerd..."
+          docker save "${IMAGE_REPO}:${IMAGE_TAG}" | sudo k3s ctr images import -
 
-      - name: 5. Cập nhật Manifest & Restart Pod Web
+      - name: 5. Cập nhật Manifest (image SHA) & Rollout Pod Web
         if: steps.code.outputs.ready == 'true'
         run: |
-          echo "==> Apply manifest K3s Web..."
+          echo "==> Gắn tag ${IMAGE_REPO}:${IMAGE_TAG} vào manifest K3s Web..."
+          sed -i "s|${IMAGE_REPO}:latest|${IMAGE_REPO}:${IMAGE_TAG}|g" k3s/web/deployment.yaml
           kubectl apply -f k3s/web/service.yaml
+          kubectl apply -f k3s/web/pdb.yaml
           kubectl apply -f k3s/web/deployment.yaml
-          echo "==> Restart deployment playmood-web..."
-          kubectl rollout restart deployment $DEPLOY -n $NS
-          kubectl rollout status deployment/$DEPLOY -n $NS --timeout=180s
+          kubectl rollout status "deployment/$DEPLOY" -n "$NS" --timeout=180s
 
-      - name: 6. Dọn image cũ
+      - name: 6. Dọn layer Docker cũ (giữ image SHA để rollback)
         if: always()
         run: docker image prune -f
-

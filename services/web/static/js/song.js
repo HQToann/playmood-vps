@@ -1,3 +1,4 @@
+// static/js/song.js - Logic trang chi tiết bài hát (phát nhạc, thích, đánh giá sao, bình luận, bài tương tự)
 document.addEventListener('DOMContentLoaded', function () {
     // Lấy ID bài hát từ URL (?id=...)
     const urlParams = new URLSearchParams(window.location.search);

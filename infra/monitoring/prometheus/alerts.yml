@@ -1,0 +1,49 @@
+# infra/monitoring/prometheus/alerts.yml - Luật cảnh báo tài nguyên 4 VM và sức khỏe endpoint PlayMood
+
+groups:
+  - name: playmood_infra_alerts
+    rules:
+      - alert: VmNodeDown
+        expr: up{job="node_exporter"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "VM {{ $labels.vm }} ({{ $labels.role }}) mất kết nối node_exporter"
+          description: "Prometheus không scrape được node_exporter trên {{ $labels.instance }} quá 2 phút."
+
+      - alert: WebHealthProbeFailing
+        expr: probe_success{job="blackbox_http_health"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Endpoint {{ $labels.instance }} trả lỗi HTTP"
+          description: "Blackbox probe phát hiện endpoint sức khỏe của PlayMood không trả 2xx quá 1 phút."
+
+      - alert: HighMemoryUsage
+        expr: (1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100 > 85
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "RAM trên {{ $labels.vm }} vượt 85%"
+          description: "Mức sử dụng RAM hiện tại là {{ printf \"%.1f\" $value }}% trên {{ $labels.instance }}."
+
+      - alert: HighDiskUsage
+        expr: (1 - (node_filesystem_avail_bytes{mountpoint="/",fstype!="tmpfs"} / node_filesystem_size_bytes{mountpoint="/",fstype!="tmpfs"})) * 100 > 85
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Ổ đĩa '/' trên {{ $labels.vm }} đầy > 85%"
+          description: "Dung lượng ổ đĩa đã dùng đạt {{ printf \"%.1f\" $value }}% trên {{ $labels.instance }}."
+
+      - alert: HighCpuUsage
+        expr: (1 - avg by (instance, vm, role) (rate(node_cpu_seconds_total{mode="idle"}[5m]))) * 100 > 85
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "CPU trên {{ $labels.vm }} cao > 85%"
+          description: "CPU trung bình 5 phút đạt {{ printf \"%.1f\" $value }}% trên {{ $labels.instance }}."

@@ -1,3 +1,4 @@
+# recommendations/apps.py - Khai báo cấu hình ứng dụng Django cho app recommendations
 """recommendations/apps.py"""
 
 from django.apps import AppConfig

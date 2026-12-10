@@ -1,3 +1,5 @@
+# realtime_service/worker.py - Kafka Consumer lắng nghe sự kiện (như phát hành bài hát mới) để đẩy thông báo real-time tới người theo dõi qua WsHub
+
 import asyncio
 import json
 import logging
@@ -10,16 +12,8 @@ from .ws_hub import WsHub
 logger = logging.getLogger(__name__)
 
 def _build_consumer() -> Consumer:
-    """Khởi tạo Kafka Consumer đồng bộ với C-binding"""
-    return Consumer(
-        {
-            "bootstrap.servers": config.KAFKA_BOOTSTRAP_SERVERS,
-            "group.id": config.KAFKA_CONSUMER_GROUP,
-            "auto.offset.reset": "latest",
-            "enable.auto.commit": True,
-            "session.timeout.ms": 6000,
-        }
-    )
+    """Khởi tạo Kafka Consumer đồng bộ với C-binding (hỗ trợ SASL/TLS qua env)."""
+    return Consumer(config.build_kafka_client_config())
 
 async def _handle_song_published(data: dict, hub: WsHub, pool: asyncpg.Pool):
     """
@@ -45,7 +39,7 @@ async def _handle_song_published(data: dict, hub: WsHub, pool: asyncpg.Pool):
                 artist_id,
             )
         logger.info("[Kafka Worker] Bài hát '%s' đã ra mắt. Đang gửi tới %d followers...", song_title, len(rows))
-        # 3. Bắn WebSocket qua WsHub tới từng người theo dõi
+        # 3. Bắn WebSocket qua WsHub song song theo batch để không nghẽn khi nhiều follower
         notification_payload = {
             "message": "new_notification",
             "notification": {
@@ -55,9 +49,13 @@ async def _handle_song_published(data: dict, hub: WsHub, pool: asyncpg.Pool):
                 "target_id": str(song_id) if song_id else None,
             },
         }
-        for row in rows:
-            follower_id = row["follower_id"]
-            await hub.publish(f"user_{follower_id}", notification_payload)
+        batch_size = 50
+        for start in range(0, len(rows), batch_size):
+            chunk = rows[start:start + batch_size]
+            await asyncio.gather(
+                *(hub.publish(f"user_{row['follower_id']}", notification_payload) for row in chunk),
+                return_exceptions=True,
+            )
     except Exception as e:
         logger.error("[Kafka Worker] Lỗi xử lý sự kiện 'playmood.song.published': %s", e)
 
@@ -102,44 +100,76 @@ async def _handle_user_followed(data: dict, hub: WsHub, pool: asyncpg.Pool):
     except Exception as e:
         logger.error("[Kafka Worker] Lỗi xử lý sự kiện 'playmood.user.followed': %s", e)
 
-async def run_kafka_worker(hub: WsHub, pool: asyncpg.Pool):
+async def run_kafka_worker(
+    hub: WsHub,
+    pool: asyncpg.Pool,
+    status: dict | None = None,
+    base_delay: float = 1.0,
+    max_delay: float = 30.0,
+    max_attempts: int | None = None,
+):
     """
-    Vòng lặp chạy nền của Kafka Consumer.
+    Vòng lặp chạy nền của Kafka Consumer với cơ chế retry exponential backoff.
     Chạy song song và không block FastAPI/Uvicorn Event Loop.
     """
     if not config.KAFKA_ENABLED:
         logger.info("[Kafka Worker] KAFKA_ENABLED=False. Tạm dừng worker Kafka.")
         return
-    logger.info("[Kafka Worker] Đang kết nối tới Kafka Broker (%s)...", config.KAFKA_BOOTSTRAP_SERVERS)
-    try:
-        consumer = _build_consumer()
-        consumer.subscribe(config.KAFKA_TOPICS)
-        logger.info("[Kafka Worker] Đã đăng ký lắng nghe các topic: %s", config.KAFKA_TOPICS)
-    except Exception as e:
-        logger.error("[Kafka Worker] Khởi tạo Kafka Consumer thất bại: %s", e)
-        return
-    try:
-        while True:
-            # BẮT BUỘC: Dùng asyncio.to_thread để tránh nghẽn Event Loop của Uvicorn
-            msg = await asyncio.to_thread(consumer.poll, 1.0)
-            if msg is None:
-                continue
-            if msg.error():
-                if msg.error().code() != KafkaError._PARTITION_EOF:
-                    logger.error("[Kafka Worker] Lỗi Kafka: %s", msg.error())
-                continue
-            try:
-                topic = msg.topic()
-                raw_value = msg.value().decode("utf-8")
-                payload = json.loads(raw_value)
-                if topic == "playmood.song.published":
-                    await _handle_song_published(payload, hub, pool)
-                elif topic == "playmood.user.followed":
-                    await _handle_user_followed(payload, hub, pool)
-            except Exception as e:
-                logger.warning("[Kafka Worker] Lỗi phân tích gói tin Kafka: %s", e)
-    except asyncio.CancelledError:
-        logger.info("[Kafka Worker] Nhận tín hiệu dừng từ hệ thống.")
-    finally:
-        consumer.close()
-        logger.info("[Kafka Worker] Đã đóng Kafka Consumer an toàn.")
+
+    delay = base_delay
+    attempts = 0
+
+    while max_attempts is None or attempts < max_attempts:
+        attempts += 1
+        consumer = None
+        try:
+            logger.info("[Kafka Worker] Đang kết nối tới Kafka Broker (%s)...", config.KAFKA_BOOTSTRAP_SERVERS)
+            consumer = _build_consumer()
+            consumer.subscribe(config.KAFKA_TOPICS)
+            if status is not None:
+                status["running"] = True
+                status["last_error"] = None
+            delay = base_delay
+            logger.info("[Kafka Worker] Đã đăng ký lắng nghe các topic: %s", config.KAFKA_TOPICS)
+
+            while True:
+                # BẮT BUỘC: Dùng asyncio.to_thread để tránh nghẽn Event Loop của Uvicorn
+                msg = await asyncio.to_thread(consumer.poll, 1.0)
+                if msg is None:
+                    continue
+                if msg.error():
+                    if msg.error().code() != KafkaError._PARTITION_EOF:
+                        logger.error("[Kafka Worker] Lỗi Kafka: %s", msg.error())
+                    continue
+                try:
+                    topic = msg.topic()
+                    raw_value = msg.value().decode("utf-8")
+                    payload = json.loads(raw_value)
+                    if topic == "playmood.song.published":
+                        await _handle_song_published(payload, hub, pool)
+                    elif topic == "playmood.user.followed":
+                        await _handle_user_followed(payload, hub, pool)
+                except Exception as e:
+                    logger.warning("[Kafka Worker] Lỗi phân tích gói tin Kafka: %s", e)
+        except asyncio.CancelledError:
+            logger.info("[Kafka Worker] Nhận tín hiệu dừng từ hệ thống.")
+            raise
+        except Exception as e:
+            if status is not None:
+                status["last_error"] = str(e)
+            logger.error("[Kafka Worker] Consumer gặp lỗi (%s). Thử kết nối lại sau %.1fs...", e, delay)
+        finally:
+            if status is not None:
+                status["running"] = False
+            if consumer is not None:
+                try:
+                    consumer.close()
+                except Exception:
+                    pass
+                logger.info("[Kafka Worker] Đã đóng Kafka Consumer an toàn.")
+
+        if max_attempts is not None and attempts >= max_attempts:
+            break
+
+        await asyncio.sleep(delay)
+        delay = min(delay * 2, max_delay)

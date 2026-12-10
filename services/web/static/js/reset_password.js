@@ -1,3 +1,4 @@
+// static/js/reset_password.js - Logic xác nhận token và đặt lại mật khẩu mới từ trang reset password
 document.addEventListener('DOMContentLoaded', function() {
     // Lấy token từ query string
     const urlParams = new URLSearchParams(window.location.search);

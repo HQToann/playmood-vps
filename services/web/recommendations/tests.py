@@ -1,3 +1,4 @@
+# recommendations/tests.py - Unit tests cho độ tương đồng Cosine, selectors và service dismiss gợi ý
 """
 recommendations/tests.py
 =========================
@@ -7,7 +8,8 @@ Chạy tests:
     python manage.py test recommendations --verbosity=2
 """
 
-from django.test import TestCase
+from unittest.mock import patch, MagicMock
+from django.test import Client, TestCase, override_settings
 
 from accounts.models import User
 from music.models import Genre, Song, Like, Rating
@@ -118,3 +120,176 @@ class DismissRecommendationServiceTests(TestCase):
 
         undone = dismiss_recommendation(self.user, self.song.id)
         self.assertFalse(undone)
+
+
+class ReliabilitySettingsAndHealthTests(TestCase):
+    @override_settings(REDIS_URL='redis://127.0.0.1:6379/0')
+    @patch('redis.from_url')
+    def test_recsys_redis_client_sets_half_second_timeouts(self, mock_from_url):
+        import music_platform.recsys_cache_sync as rcs
+        rcs._redis_client = None
+        rcs._redis_url_cached = None
+
+        mock_client = MagicMock()
+        mock_client.get.side_effect = TimeoutError('Redis timeout')
+        mock_from_url.return_value = mock_client
+
+        result = rcs.get_cached_recommendations('user-1')
+        self.assertIsNone(result)
+        mock_from_url.assert_called_once_with(
+            'redis://127.0.0.1:6379/0',
+            decode_responses=True,
+            socket_timeout=0.5,
+            socket_connect_timeout=0.5,
+        )
+
+    @patch('music_platform.health_checks.cache.set', side_effect=ConnectionError('Redis down'))
+    def test_readiness_returns_200_degraded_when_redis_fails(self, _mock_cache_set):
+        res = Client().get('/health/?type=readiness')
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        self.assertEqual(body['status'], 'degraded')
+        self.assertEqual(body['checks']['database'], 'ok')
+        self.assertEqual(body['checks']['cache'], 'degraded')
+
+    @patch('music_platform.health_checks.connection.ensure_connection', side_effect=RuntimeError('DB down'))
+    def test_readiness_returns_503_when_database_fails(self, _mock_db):
+        res = Client().get('/health/?type=readiness')
+        self.assertEqual(res.status_code, 503)
+        body = res.json()
+        self.assertEqual(body['status'], 'unhealthy')
+        self.assertEqual(body['checks']['database'], 'error')
+
+    def test_base_settings_postgres_pooling_and_redis_timeouts(self):
+        import importlib
+        import music_platform.settings.base as base_settings
+        with patch('decouple.config') as mock_cfg:
+            def fake_cfg(key, default=None, cast=None):
+                values = {
+                    'SECRET_KEY': 'k',
+                    'DEBUG': False,
+                    'ALLOWED_HOSTS': '*',
+                    'CSRF_TRUSTED_ORIGINS': 'http://localhost',
+                    'FRONTEND_URL': 'http://localhost',
+                    'CORS_ALLOWED_ORIGINS': 'http://localhost',
+                    'DB_NAME': 'playmood_db',
+                    'DB_USER': 'playmood_user',
+                    'DB_PASSWORD': '123',
+                    'DB_HOST': '192.168.1.30',
+                    'DB_PORT': '5432',
+                    'REDIS_URL': 'redis://:123@192.168.1.30:6379/0',
+                    'KAFKA_ENABLED': False,
+                    'KAFKA_BOOTSTRAP_SERVERS': '192.168.1.40:9092',
+                    'CLOUDINARY_PREFIX': 'playmood',
+                    'SESSION_COOKIE_AGE': 86400,
+                    'RESEND_API_KEY': 'dummy',
+                    'DEFAULT_FROM_EMAIL': 'noreply@playmood.local',
+                    'RATELIMIT_ENABLE': False,
+                }
+                val = values.get(key, default)
+                if cast is not None and not isinstance(val, bool) and callable(cast):
+                    return cast(val)
+                return val
+
+            mock_cfg.side_effect = fake_cfg
+            reloaded = importlib.reload(base_settings)
+            self.assertEqual(reloaded.DATABASES['default']['CONN_MAX_AGE'], 60)
+            self.assertTrue(reloaded.DATABASES['default']['CONN_HEALTH_CHECKS'])
+            self.assertEqual(
+                reloaded.CACHES['default']['OPTIONS'],
+                {'socket_timeout': 0.5, 'socket_connect_timeout': 0.5},
+            )
+        importlib.reload(base_settings)
+
+
+class P2PerformanceAndSafetyTests(TestCase):
+
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+        self.artist1 = make_user('p2_artist1', role='artist')
+        self.artist2 = make_user('p2_artist2', role='artist')
+        self.artist3 = make_user('p2_artist3', role='artist')
+        self.viewer = make_user('p2_viewer')
+
+        self.pop = Genre.objects.create(name='PopP2')
+        self.song_pop_1 = make_song('Pop P2 1', self.artist1, genre=self.pop, play_count=50)
+        self.song_pop_2 = make_song('Pop P2 2', self.artist2, genre=self.pop, play_count=20)
+        self.song_pop_3 = make_song('Pop P2 3', self.artist3, genre=self.pop, play_count=10)
+
+    def tearDown(self):
+        from django.core.cache import cache
+        cache.clear()
+
+    def test_find_similar_users_avoids_n_plus_1_with_many_candidates(self):
+        from recommendations.selectors import _find_similar_users, _get_interaction_vector
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        Like.objects.create(user=self.viewer, song=self.song_pop_1)
+        for idx in range(30):
+            cand = make_user(f'p2_cand_{idx}')
+            Like.objects.create(user=cand, song=self.song_pop_1)
+            Like.objects.create(user=cand, song=self.song_pop_2)
+
+        my_vec = _get_interaction_vector(self.viewer.id)
+        with CaptureQueriesContext(connection) as ctx:
+            similar = _find_similar_users(self.viewer.id, my_vec)
+
+        self.assertEqual(len(similar), 25)
+        # 3 query tìm candidate + 3 query gom vector (không phụ thuộc 30 hay 600 user)
+        self.assertLessEqual(len(ctx), 6)
+
+    @patch('recommendations.selectors.get_cached_recommendations', return_value=None)
+    def test_fallback_hybrid_bounds_queries_and_caches_for_5_minutes(self, _mock_redis_recs):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        Like.objects.create(user=self.viewer, song=self.song_pop_1)
+        for idx in range(25):
+            cand = make_user(f'p2_h_cand_{idx}')
+            Like.objects.create(user=cand, song=self.song_pop_1)
+            Rating.objects.create(user=cand, song=self.song_pop_2, score=5)
+
+        with CaptureQueriesContext(connection) as ctx_miss:
+            res1 = get_recommendations_for_user(self.viewer, page=1, page_size=10)
+        self.assertEqual(res1['source'], 'hybrid')
+        self.assertLess(len(ctx_miss), 16)
+
+        with CaptureQueriesContext(connection) as ctx_hit:
+            res2 = get_recommendations_for_user(self.viewer, page=1, page_size=10)
+        self.assertEqual(res2['source'], 'hybrid')
+        self.assertEqual([i['id'] for i in res1['items']], [i['id'] for i in res2['items']])
+        # Khi đã cache fallback 5 phút: chỉ còn query kiểm tra behavior/blocklist + fetch trang hiện tại
+        self.assertLessEqual(len(ctx_hit), 6)
+
+    @patch('recommendations.selectors.get_cached_recommendations', return_value=None)
+    def test_bidirectional_block_excludes_both_blocked_and_blocking_artists(self, _mock_redis_recs):
+        from accounts.models import BlockList
+
+        Like.objects.create(user=self.viewer, song=self.song_pop_1)
+        # artist2 bị viewer block; artist3 block viewer
+        BlockList.objects.create(blocker=self.viewer, blocked=self.artist2)
+        BlockList.objects.create(blocker=self.artist3, blocked=self.viewer)
+
+        res = get_recommendations_for_user(self.viewer, page=1, page_size=10)
+        returned_ids = {item['id'] for item in res['items']}
+        self.assertNotIn(str(self.song_pop_2.id), returned_ids)
+        self.assertNotIn(str(self.song_pop_3.id), returned_ids)
+
+    def test_non_uuid_ids_from_recsys_cache_do_not_crash_with_500(self):
+        with patch(
+            'recommendations.selectors.get_cached_recommendations',
+            return_value=['S0001', 'not-a-uuid', str(self.song_pop_2.id)],
+        ):
+            res_mixed = get_recommendations_for_user(self.viewer, page=1, page_size=10)
+        self.assertEqual(res_mixed['source'], 'recsys_service')
+        self.assertEqual([item['id'] for item in res_mixed['items']], [str(self.song_pop_2.id)])
+
+        with patch(
+            'recommendations.selectors.get_cached_recommendations',
+            return_value=['S0001', 'S0002'],
+        ):
+            res_only_csv = get_recommendations_for_user(self.viewer, page=1, page_size=10)
+        self.assertEqual(res_only_csv['source'], 'trending')
+        self.assertGreaterEqual(len(res_only_csv['items']), 1)
