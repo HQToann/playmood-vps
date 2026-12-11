@@ -4,8 +4,10 @@
 window.globalAudio = window.globalAudio || new Audio();
 var globalAudio = window.globalAudio;
 
-var currentSongId = null;
+var currentSongId = window.currentSongId || null;
 var isPlaying = false;
+var _playToken = 0;
+var _lastSavedProgressAt = 0;
 var isShuffle = localStorage.getItem("pm_shuffle") === "true";
 // ─────────────────────────────────────────────
 // Khởi tạo queueNext
@@ -78,6 +80,9 @@ var pbShuffleBtn, pbPrevBtn, pbNextBtn, pbRepeatBtn, pbRepeatIcon;
 var pbLyricsBtn;
 
 document.addEventListener('DOMContentLoaded', () => {
+    if (window.__pmPlayerInitialized) return;
+    window.__pmPlayerInitialized = true;
+
     pbCover = document.getElementById('pbCover');
     pbTitle = document.getElementById('pbTitle');
     pbArtist = document.getElementById('pbArtist');
@@ -131,6 +136,7 @@ document.addEventListener('DOMContentLoaded', () => {
         try {
             const song = JSON.parse(lastSongStr);
             currentSongId = String(song.id);
+            window.currentSongId = currentSongId;
             if (pbTitle) pbTitle.textContent = song.title;
             if (pbArtist) pbArtist.textContent = song.artist ? (song.artist.display_name || song.artist.username || 'Unknown') : 'Unknown';
             if (pbCover && song.cover_image) pbCover.src = song.cover_image;
@@ -138,7 +144,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const playerBar = document.getElementById('globalPlayerBar');
             if (playerBar) playerBar.classList.remove('pb-idle');
 
-            if (song.audio_file) {
+            if (song.audio_file && !globalAudio.src) {
                 globalAudio.src = song.audio_file;
             }
 
@@ -194,13 +200,50 @@ document.addEventListener('DOMContentLoaded', () => {
     let isDraggingVolume = false;
     let dragProgressPercent = 0;
 
-    // ── Progress: time update ──
+    // ── Progress: time update (throttle ghi localStorage mỗi 3s) ──
     globalAudio.addEventListener('timeupdate', () => {
         if (isNaN(globalAudio.duration) || isDraggingProgress) return;
         const pct = (globalAudio.currentTime / globalAudio.duration) * 100;
         pbProgressFill.style.width = `${pct}%`;
         pbCurrentTime.textContent = formatTime(globalAudio.currentTime);
-        localStorage.setItem('pm_last_time', globalAudio.currentTime);
+        const now = Date.now();
+        if (now - _lastSavedProgressAt >= 3000) {
+            _lastSavedProgressAt = now;
+            localStorage.setItem('pm_last_time', globalAudio.currentTime);
+        }
+    });
+
+    // Đồng bộ trạng thái thật từ thẻ Audio
+    globalAudio.addEventListener('play', () => {
+        isPlaying = true;
+        updatePlayIcon();
+    });
+
+    globalAudio.addEventListener('playing', () => {
+        isPlaying = true;
+        updatePlayIcon();
+    });
+
+    globalAudio.addEventListener('pause', () => {
+        isPlaying = false;
+        updatePlayIcon();
+        if (!isNaN(globalAudio.currentTime)) {
+            localStorage.setItem('pm_last_time', globalAudio.currentTime);
+        }
+    });
+
+    globalAudio.addEventListener('error', () => {
+        if (!globalAudio.getAttribute('src')) return;
+        isPlaying = false;
+        updatePlayIcon();
+        console.error('Audio playback error:', globalAudio.error);
+        if (window.showToast) window.showToast('Không thể tải âm thanh bài hát', 'error');
+    });
+
+    window.addEventListener('pagehide', () => {
+        if (currentSongId && !isNaN(globalAudio.currentTime)) {
+            localStorage.setItem('pm_last_time', globalAudio.currentTime);
+        }
     });
 
     // ── Duration loaded ──
@@ -216,9 +259,14 @@ document.addEventListener('DOMContentLoaded', () => {
         if (repeatMode === 1) {
             // Repeat-one: phát lại bài hiện tại
             globalAudio.currentTime = 0;
-            globalAudio.play();
-            isPlaying = true;
-            updatePlayIcon();
+            const p = globalAudio.play();
+            if (p !== undefined) {
+                p.catch(err => {
+                    if (err && err.name !== 'AbortError') {
+                        console.error('Repeat-one playback error:', err);
+                    }
+                });
+            }
         } else {
             isPlaying = false;
             updatePlayIcon();
@@ -572,20 +620,20 @@ function updateHeartUI(liked) {
 // Play Controls
 // ─────────────────────────────────────────────
 function togglePlay() {
-    if (isPlaying) {
+    if (!globalAudio.paused) {
         globalAudio.pause();
     } else {
         const playPromise = globalAudio.play();
         if (playPromise !== undefined) {
             playPromise.catch(error => {
-                if (error.name !== 'AbortError') {
+                if (error.name === 'NotAllowedError') {
+                    if (window.showToast) window.showToast('Trình duyệt đang chặn tự động phát, vui lòng bấm Play', 'warning');
+                } else if (error.name !== 'AbortError') {
                     console.error("Playback error:", error);
                 }
             });
         }
     }
-    isPlaying = !isPlaying;
-    updatePlayIcon();
 }
 
 function playSuggestedSong(toastMsg = 'Đang phát bài hát gợi ý') {
@@ -728,12 +776,16 @@ window.playSong = async function (songId, event, fromHistory = false) {
         return;
     }
 
+    const token = ++_playToken;
+
     try {
         const res = await fetch(`/api/v1/music/songs/${songId}/`);
+        if (token !== _playToken) return;
         const data = await res.json();
+        if (token !== _playToken) return;
 
         if (!data.success) {
-            if (window.showToast) window.showToast(data.error || 'Lỗi lấy bài hát', 'error');
+            if (window.showToast) window.showToast(data.error?.message || data.error || 'Lỗi lấy bài hát', 'error');
             return;
         }
 
@@ -749,6 +801,10 @@ window.playSong = async function (songId, event, fromHistory = false) {
             if (window.showToast) window.showToast('Bài hát chưa có file audio', 'error');
             return;
         }
+
+        // Cập nhật trạng thái bài hiện tại trước khi play để tránh lệch UI nếu bị ngắt
+        currentSongId = String(songId);
+        window.currentSongId = currentSongId;
 
         // Update player bar UI
         if (pbTitle) pbTitle.textContent = song.title;
@@ -780,15 +836,19 @@ window.playSong = async function (songId, event, fromHistory = false) {
         try {
             await globalAudio.play();
         } catch (playErr) {
-            if (playErr.name === 'AbortError') {
-                console.log("Play interrupted by new load, ignoring...");
-                return; // Ngừng chạy tiếp các lệnh lưu lịch sử nếu bài bị huỷ
-            } else {
-                throw playErr; // Các lỗi thật thì ném ra cho catch bên ngoài xử lý
+            if (playErr.name === 'AbortError' || token !== _playToken) {
+                return;
             }
+            if (playErr.name === 'NotAllowedError') {
+                isPlaying = false;
+                updatePlayIcon();
+                if (window.showToast) window.showToast('Trình duyệt chặn tự động phát, hãy bấm nút Play', 'warning');
+                return;
+            }
+            throw playErr;
         }
 
-        currentSongId = String(songId);
+        if (token !== _playToken) return;
         isPlaying = true;
         updatePlayIcon();
 

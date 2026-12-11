@@ -119,7 +119,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 // Redirect to manage songs
                 setTimeout(() => {
                     if (window.ARTIST_MANAGE_URL) {
-                        window.location.href = window.ARTIST_MANAGE_URL;
+                        window.goToPage(window.ARTIST_MANAGE_URL);
                     }
                 }, 1500);
 

@@ -2,6 +2,9 @@
 // getCookie() đã được định nghĩa trong main.js (global)
 // Dùng window.getCookie hoặc getCookie từ global scope
 
+if (!window.__pmCreatePlaylistInitialized) {
+window.__pmCreatePlaylistInitialized = true;
+
 window.togglePlaylistVisibility = function(btn) {
     const statusInput = document.getElementById('playlistStatus');
     if (!statusInput || !btn) return;
@@ -224,11 +227,13 @@ document.addEventListener('click', async function(e) {
                 
                 // Đợi chút xíu cho toast hiện rồi tải lại trang
                 setTimeout(() => {
+                    if (window.pmRefreshSidebarPlaylists) window.pmRefreshSidebarPlaylists();
                     window.pmReload();
                 }, 1500);
             } else {
                 // Bình thường lưu xong thì load lại
-                window.pmReload(); 
+                if (window.pmRefreshSidebarPlaylists) window.pmRefreshSidebarPlaylists();
+                window.pmReload();
             }
 
         } catch (error) {
@@ -239,3 +244,4 @@ document.addEventListener('click', async function(e) {
         }
     }
 });
+}

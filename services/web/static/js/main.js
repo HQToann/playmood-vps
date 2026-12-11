@@ -1,29 +1,27 @@
-// static/js/main.js - Các tiện ích toàn cục (error guard, CSRF getCookie, helper UI dùng chung toàn site)
-// GLOBAL ERROR GUARD - Ngăn lỗi JS lan rộng trên toàn site
-window.addEventListener('error', function(e) {
-    if (e.message && (
-        e.message.includes('null') ||
-        e.message.includes('Cannot read') ||
-        e.message.includes('is not defined')
-    )) {
-        console.warn('[PlayMood Guard] JS error caught (không crash):', e.message, '@', e.filename + ':' + e.lineno);
-        e.preventDefault();
-        return true;
-    }
-});
+// static/js/main.js - Các tiện ích toàn cục (error logging, CSRF getCookie, helper UI dùng chung toàn site)
+// Log lỗi JS rõ ràng (không nuốt lỗi thầm lặng để dễ phát hiện bug điều hướng/script)
+if (!window.__pmGlobalErrorLogged) {
+    window.__pmGlobalErrorLogged = true;
+    window.addEventListener('error', function(e) {
+        console.warn('[PlayMood JS Error]', e.message, '@', (e.filename || '') + ':' + (e.lineno || 0));
+    });
+}
 
 // GLOBAL MODAL BACKDROP CLEANUP
 // Fix lỗi màn hình đen khi đóng Modal trong khi Chat popup đang mở.
 // Bootstrap không tự xóa backdrop nếu có nhiều lớp overlay.
-document.addEventListener('hidden.bs.modal', function () {
-    // Nếu không còn modal nào đang mở → dọn dẹp backdrop bị kẹt
-    if (!document.querySelector('.modal.show')) {
-        document.querySelectorAll('.modal-backdrop').forEach(el => el.remove());
-        document.body.classList.remove('modal-open');
-        document.body.style.removeProperty('overflow');
-        document.body.style.removeProperty('padding-right');
-    }
-});
+if (!window.__pmModalCleanupBound) {
+    window.__pmModalCleanupBound = true;
+    document.addEventListener('hidden.bs.modal', function () {
+        // Nếu không còn modal nào đang mở → dọn dẹp backdrop bị kẹt
+        if (!document.querySelector('.modal.show')) {
+            document.querySelectorAll('.modal-backdrop').forEach(el => el.remove());
+            document.body.classList.remove('modal-open');
+            document.body.style.removeProperty('overflow');
+            document.body.style.removeProperty('padding-right');
+        }
+    });
+}
 
 // Global navigation wrapper to use AJAX router if available
 window.goToPage = function(url) {
@@ -133,6 +131,9 @@ window.pmCreateManagedWebSocket = function(url, options = {}) {
 // Common JS code for PlayMood
 
 document.addEventListener('DOMContentLoaded', () => {
+    if (window.__pmMainInitialized) return;
+    window.__pmMainInitialized = true;
+
     const protocol = window.location.protocol === 'https:' ? 'wss://' : 'ws://';
     if (!(window.__pmOnlineUserIds instanceof Set)) {
         window.__pmOnlineUserIds = new Set();
@@ -168,10 +169,10 @@ document.addEventListener('DOMContentLoaded', () => {
                             window.showToast(shortMsg, true);
                         }
                     } else if (data.message === 'new_chat_message') {
-                        const notif = data.notification;
+                        const notif = data.notification || {};
                         if (window.showToast) {
-                            // Chat notification dùng isHtml=true vì đây là nội dung tin cậy nội bộ
-                            window.showToast(`<strong>${notif.title}</strong><br>${notif.message}`, true, true);
+                            // Render thuần bằng DOM textContent (chống XSS)
+                            window.showToast(notif.message || '', true, notif.title || '');
                         }
                     }
                 },
@@ -367,9 +368,8 @@ window.togglePasswordVisibility = function(inputId, icon) {
     }
 };
 
-// Global Toast Notification
-window.showToast = function(msg, isSuccess = true, isHtml = false) {
-
+// Global Toast Notification (luôn render qua textContent, không nhận HTML thô)
+window.showToast = function(msg, isSuccess = true, title = '') {
     let toastContainer = document.getElementById('global-toast-container');
     if (!toastContainer) {
         toastContainer = document.createElement('div');
@@ -378,35 +378,47 @@ window.showToast = function(msg, isSuccess = true, isHtml = false) {
         toastContainer.style.zIndex = '9999';
         document.body.appendChild(toastContainer);
     }
-    
+
+    const isError = (isSuccess === false || isSuccess === 'error' || isSuccess === 'danger');
+    const isWarn = (isSuccess === 'warning');
+    const bgClass = isError ? 'bg-danger' : (isWarn ? 'bg-warning text-dark' : 'bg-success text-white');
+
     const toastElem = document.createElement('div');
-    toastElem.className = `toast align-items-center border-0 text-white bg-${isSuccess ? 'success' : 'danger'}`;
+    toastElem.className = `toast align-items-center border-0 ${bgClass}`;
     toastElem.setAttribute('role', 'alert');
     toastElem.setAttribute('aria-live', 'assertive');
     toastElem.setAttribute('aria-atomic', 'true');
-    
-    toastElem.innerHTML = `
-        <div class="d-flex">
-            <div class="toast-body fw-bold" id="_toastBody_${Date.now()}"></div>
-            <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast" aria-label="Close"></button>
-        </div>
-    `;
-    const toastBody = toastElem.querySelector('[id^="_toastBody_"]');
-    if (isHtml) {
-        // isHtml=true chỉ dùng cho nội dung tin cậy nội bộ (VD: chat notification)
-        toastBody.innerHTML = msg;
-    } else {
-        // Mặc định: textContent — an toàn khỏi XSS
-        toastBody.textContent = msg;
+
+    const flexWrap = document.createElement('div');
+    flexWrap.className = 'd-flex';
+
+    const toastBody = document.createElement('div');
+    toastBody.className = 'toast-body fw-bold';
+    if (title && typeof title === 'string') {
+        const strong = document.createElement('strong');
+        strong.textContent = title;
+        toastBody.appendChild(strong);
+        toastBody.appendChild(document.createElement('br'));
     }
-    
+    toastBody.appendChild(document.createTextNode(msg === undefined || msg === null ? '' : String(msg)));
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = isWarn ? 'btn-close me-2 m-auto' : 'btn-close btn-close-white me-2 m-auto';
+    closeBtn.setAttribute('data-bs-dismiss', 'toast');
+    closeBtn.setAttribute('aria-label', 'Close');
+
+    flexWrap.appendChild(toastBody);
+    flexWrap.appendChild(closeBtn);
+    toastElem.appendChild(flexWrap);
+
     toastContainer.appendChild(toastElem);
     const toast = new bootstrap.Toast(toastElem, { delay: 3000 });
-    
+
     toastElem.addEventListener('hidden.bs.toast', () => {
         toastElem.remove();
     });
-    
+
     toast.show();
 };
 

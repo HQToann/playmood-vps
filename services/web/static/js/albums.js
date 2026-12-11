@@ -788,6 +788,7 @@ Object.assign(window, {
     playAlbum,
     openCreateAlbumModal,
     openEditAlbum,
+    openEditModal,
     saveAlbum,
     openAlbumSongs,
     addSongToAlbum,

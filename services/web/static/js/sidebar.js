@@ -1,5 +1,5 @@
 // static/js/sidebar.js - Logic tải danh sách playlist cá nhân hiển thị trên thanh điều hướng bên trái
-document.addEventListener('DOMContentLoaded', async () => {
+window.pmRefreshSidebarPlaylists = async function() {
     const sidebarContainer = document.getElementById('sidebarPlaylistsContainer');
     if (!sidebarContainer) return;
 
@@ -23,11 +23,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
 
         let html = '';
-        
-        // Sắp xếp playlist theo số lượng bài hát giảm dần (suggested by user)
         playlists.sort((a, b) => (b.song_count || 0) - (a.song_count || 0));
-        
-        // Chỉ lấy tối đa 5 playlist
         const topPlaylists = playlists.slice(0, 5);
         
         topPlaylists.forEach((pl) => {
@@ -51,4 +47,10 @@ document.addEventListener('DOMContentLoaded', async () => {
         console.error('Sidebar playlists load error:', error);
         sidebarContainer.innerHTML = '';
     }
+};
+
+document.addEventListener('DOMContentLoaded', () => {
+    if (window.__pmSidebarInitialized) return;
+    window.__pmSidebarInitialized = true;
+    window.pmRefreshSidebarPlaylists();
 });

@@ -100,6 +100,29 @@ class InfraAndSecurityRegressionTests(unittest.TestCase):
         self.assertIn("panels", dashboard)
         self.assertGreaterEqual(len(dashboard["panels"]), 4)
 
+    def test_spa_router_player_and_toast_security_hardening(self):
+        web_dir = ROOT_DIR / "services" / "web"
+        router_js = (web_dir / "static" / "js" / "router.js").read_text(encoding="utf-8")
+        self.assertIn("__pmRouterInitialized", router_js)
+        self.assertIn("stripAssetHash", router_js)
+        for shell_name in ('"chat.js"', '"friend_activity.js"', '"custom_select.js"', '"player.js"', '"router.js"'):
+            self.assertIn(shell_name, router_js)
+        for route_prefix in ('"/feed/"', '"/chat/"', '"/album/"'):
+            self.assertIn(route_prefix, router_js)
+
+        player_js = (web_dir / "static" / "js" / "player.js").read_text(encoding="utf-8")
+        self.assertIn("__pmPlayerInitialized", player_js)
+        self.assertIn("_playToken", player_js)
+        self.assertIn("globalAudio.addEventListener('pause'", player_js)
+
+        main_js = (web_dir / "static" / "js" / "main.js").read_text(encoding="utf-8")
+        self.assertIn("__pmMainInitialized", main_js)
+        self.assertNotIn("toastBody.innerHTML", main_js)
+        self.assertNotIn("isHtml", main_js)
+
+        artist_profile = (web_dir / "templates" / "profile" / "artist_profile.html").read_text(encoding="utf-8")
+        self.assertEqual(artist_profile.count("js/main.js"), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

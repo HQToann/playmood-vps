@@ -34,7 +34,8 @@ COPY --from=builder /install /usr/local
 COPY . .
 
 # Chạy collectstatic lúc build với Dummy Environment Variables
-RUN SECRET_KEY="build-time-dummy-secret-key-not-for-production" \
+RUN DJANGO_SETTINGS_MODULE="music_platform.settings.prod" \
+    SECRET_KEY="build-time-dummy-secret-key-not-for-production" \
     DEBUG="False" \
     ALLOWED_HOSTS="*" \
     CSRF_TRUSTED_ORIGINS="http://localhost" \

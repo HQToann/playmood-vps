@@ -485,8 +485,8 @@ document.addEventListener('DOMContentLoaded', () => {
                     if (document.getElementById('postsFeedContainer')) {
                         loadFeed(); // Reload feed nếu ở trang bảng tin
                     }
-                    if (document.getElementById('profilePostsContainer') && typeof loadProfilePosts === 'function') {
-                        loadProfilePosts(); // Reload nếu ở trang cá nhân
+                    if (document.getElementById('profilePostsContainer') && typeof window.loadProfilePosts === 'function') {
+                        window.loadProfilePosts(); // Reload nếu ở trang cá nhân
                     }
                 } else {
                     alert(data.error?.message || 'Lỗi khi đăng bài');
@@ -1199,8 +1199,8 @@ document.addEventListener('DOMContentLoaded', () => {
                     }
                     if (document.getElementById('profilePostsContainer')) {
                         // Gọi loadProfilePosts() nếu tồn tại
-                        if (typeof loadProfilePosts === 'function') {
-                            loadProfilePosts();
+                        if (typeof window.loadProfilePosts === 'function') {
+                            window.loadProfilePosts();
                         }
                     }
 
@@ -1248,8 +1248,8 @@ document.addEventListener('DOMContentLoaded', () => {
                     }
                     if (document.getElementById('profilePostsContainer')) {
                         // Gọi loadProfilePosts() nếu tồn tại
-                        if (typeof loadProfilePosts === 'function') {
-                            loadProfilePosts();
+                        if (typeof window.loadProfilePosts === 'function') {
+                            window.loadProfilePosts();
                         }
                     }
 
@@ -1306,8 +1306,8 @@ document.addEventListener('DOMContentLoaded', () => {
                     }
                     if (document.getElementById('profilePostsContainer')) {
                         // Gọi loadProfilePosts() nếu tồn tại
-                        if (typeof loadProfilePosts === 'function') {
-                            loadProfilePosts();
+                        if (typeof window.loadProfilePosts === 'function') {
+                            window.loadProfilePosts();
                         }
                     }
 

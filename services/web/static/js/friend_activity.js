@@ -1,6 +1,8 @@
 // static/js/friend_activity.js - Logic tải và hiển thị hoạt động nghe nhạc của bạn bè ở sidebar phải
 
 document.addEventListener('DOMContentLoaded', () => {
+    if (window.__pmFriendActivityInitialized) return;
+    window.__pmFriendActivityInitialized = true;
     if (!window.CURRENT_USER_ID) return;
 
     // DOM Elements

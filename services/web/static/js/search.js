@@ -152,7 +152,7 @@ function renderTopResult(songs, uniqueUsers, playlists, albums = []) {
             }
             
             topHtml = `
-                <div class="top-result-card p-4 rounded-4 position-relative" style="background-color: var(--bg-card); cursor: pointer; transition: background 0.3s;" onclick="window.location.href='${profileLink}'">
+                <div class="top-result-card p-4 rounded-4 position-relative" style="background-color: var(--bg-card); cursor: pointer; transition: background 0.3s;" onclick="window.goToPage('${profileLink}')">
                     <img src="${avatar}" alt="Avatar" class="rounded-circle mb-3 shadow" style="width: 100px; height: 100px; object-fit: cover;">
                     <h2 class="fw-bold text-white mb-2" style="font-size: 2rem; letter-spacing: -0.5px;">${name}</h2>
                     <div class="d-flex align-items-center gap-2">
@@ -168,14 +168,14 @@ function renderTopResult(songs, uniqueUsers, playlists, albums = []) {
             const img = topItem.cover_image || 'https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=300&q=80';
             const artistName = topItem.artist ? topItem.artist.display_name : 'Nghệ sĩ';
             topHtml = `
-                <div class="top-result-card p-4 rounded-4 position-relative" style="background-color: var(--bg-card); cursor: pointer; transition: background 0.3s;" onclick="window.location.href='/song/?id=${topItem.id}'">
+                <div class="top-result-card p-4 rounded-4 position-relative" style="background-color: var(--bg-card); cursor: pointer; transition: background 0.3s;" onclick="window.goToPage('/song/?id=${topItem.id}')">
                     <img src="${img}" alt="Cover" class="rounded-2 mb-3 shadow" style="width: 100px; height: 100px; object-fit: cover;">
                     <h2 class="fw-bold text-white mb-2" style="font-size: 2rem; letter-spacing: -0.5px;">${topItem.title}</h2>
                     <div class="d-flex align-items-center gap-2">
                         <span class="text-muted-custom fw-semibold">${artistName}</span>
                     </div>
                     
-                    <button class="btn-play-circle position-absolute" style="bottom: 24px; right: 24px;" onclick="event.stopPropagation(); window.location.href='/song/?id=${topItem.id}'">
+                    <button class="btn-play-circle position-absolute" style="bottom: 24px; right: 24px;" onclick="event.stopPropagation(); window.goToPage('/song/?id=${topItem.id}')">
                         <i class="bi bi-play-fill fs-3" style="margin-left: 3px;"></i>
                     </button>
                 </div>
@@ -184,7 +184,7 @@ function renderTopResult(songs, uniqueUsers, playlists, albums = []) {
             const img = topItem.cover_image || 'https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=300&q=80';
             const artistName = topItem.artist ? (topItem.artist.display_name || topItem.artist.username) : 'Nghệ sĩ';
             topHtml = `
-                <div class="top-result-card p-4 rounded-4 position-relative" style="background-color: var(--bg-card); cursor: pointer; transition: background 0.3s;" onclick="window.location.href='/album/detail/?id=${topItem.id}'">
+                <div class="top-result-card p-4 rounded-4 position-relative" style="background-color: var(--bg-card); cursor: pointer; transition: background 0.3s;" onclick="window.goToPage('/album/detail/?id=${topItem.id}')">
                     <img src="${img}" alt="Cover" class="rounded-2 mb-3 shadow" style="width: 100px; height: 100px; object-fit: cover;">
                     <h2 class="fw-bold text-white mb-2" style="font-size: 2rem; letter-spacing: -0.5px;">${topItem.title}</h2>
                     <div class="d-flex align-items-center gap-2">
@@ -232,7 +232,7 @@ function renderList(items, type) {
                 const artist = item.artist ? item.artist.display_name : 'Nghệ sĩ';
                 
                 html += `
-                    <div class="song-row d-flex align-items-center justify-content-between p-2 rounded-3" style="cursor: pointer;" onclick="window.location.href='/song/?id=${item.id}'">
+                    <div class="song-row d-flex align-items-center justify-content-between p-2 rounded-3" style="cursor: pointer;" onclick="window.goToPage('/song/?id=${item.id}')">
                         <div class="d-flex align-items-center gap-3 w-100">
                             <div class="song-cover-container">
                                 <img src="${img}" alt="cover" class="w-100 h-100 rounded" style="object-fit: cover;">
@@ -270,7 +270,7 @@ function renderList(items, type) {
                 }
                 
                 html += `
-                    <div class="song-row d-flex align-items-center justify-content-between p-2 rounded-3" style="cursor: pointer;" onclick="window.location.href='${profileLink}'">
+                    <div class="song-row d-flex align-items-center justify-content-between p-2 rounded-3" style="cursor: pointer;" onclick="window.goToPage('${profileLink}')">
                         <div class="d-flex align-items-center gap-3 w-100">
                             <div style="width: 48px; height: 48px; flex-shrink: 0;">
                                 <img src="${avatar}" alt="Avatar" class="w-100 h-100 rounded-circle" style="object-fit: cover;">
@@ -311,7 +311,7 @@ function renderList(items, type) {
                 const img = item.cover_image || 'https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=100&q=80';
                 const artistName = item.artist ? (item.artist.display_name || item.artist.username) : 'Nghệ sĩ';
                 html += `
-                    <div class="song-row d-flex align-items-center justify-content-between p-2 rounded-3" style="cursor: pointer;" onclick="window.location.href='/album/detail/?id=${item.id}'">
+                    <div class="song-row d-flex align-items-center justify-content-between p-2 rounded-3" style="cursor: pointer;" onclick="window.goToPage('/album/detail/?id=${item.id}')">
                         <div class="d-flex align-items-center gap-3 w-100">
                             <div style="width: 48px; height: 48px; flex-shrink: 0;">
                                 <img src="${img}" alt="cover" class="w-100 h-100 rounded" style="object-fit: cover;">

@@ -1,35 +1,61 @@
 // static/js/router.js - Bộ định tuyến SPA phía client giúp chuyển trang không làm gián đoạn trình phát nhạc
 /* eslint-env browser, es6 */
-/* global Promise, fetch, URL, DOMParser, bootstrap */
+/* global Promise, fetch, URL, DOMParser, bootstrap, AbortController */
 (function () {
     "use strict";
 
-    // ─── Config ─────────────────────────────────────────────────────────────────
-    var EXCLUDED = ["/auth/", "/admin/", "/api/"];
-    var INCLUDED = ["/", "/library/", "/playlist/", "/explore/", "/mood/",
-                    "/profile/", "/settings/", "/notifications/", "/social/",
-                    "/search/", "/song/"];
+    if (window.__pmRouterInitialized) return;
+    window.__pmRouterInitialized = true;
 
-    // Shell scripts – loaded once, never re-run via AJAX
-    var SHELL = [
-        "bootstrap.bundle.min.js", "main.js", "player.js",
-        "router.js", "sidebar.js", "create_playlist.js"
+    // ─── Config ─────────────────────────────────────────────────────────────────
+    var EXCLUDED = ["/auth/", "/admin/", "/api/", "/static/", "/media/", "/health"];
+    var INCLUDED = [
+        "/library/", "/playlist/", "/explore/", "/mood/",
+        "/profile/", "/settings/", "/notifications/", "/social/",
+        "/search/", "/song/", "/feed/", "/chat/", "/album/"
     ];
 
-    // Prefetch cache: url → Promise<html string>
+    // Shell scripts – thuộc layout cố định, chỉ nạp 1 lần, không bao giờ chạy lại qua AJAX
+    var SHELL = [
+        "bootstrap.bundle.min.js", "main.js", "player.js",
+        "router.js", "sidebar.js", "create_playlist.js",
+        "chat.js", "friend_activity.js", "custom_select.js"
+    ];
+
+    var PREFETCH_TTL_MS = 30000;
+    var PREFETCH_DEBOUNCE_MS = 150;
+    var MAX_CONCURRENT_PREFETCH = 2;
+    var CSS_LOAD_TIMEOUT_MS = 1500;
+    var SCRIPT_TIMEOUT_MS = 8000;
+
+    // Prefetch cache: url → { promise: Promise<string|null>, expiresAt: number }
     var _prefetchCache = {};
-    var _navigating = false;
+    var _activePrefetches = 0;
+    var _prefetchTimer = null;
+
+    var _navSeq = 0;
+    var _navController = null;
 
     // ─── Global Event Cleanup (SPA Fix) ─────────────────────────────────────────
-    window.__pmPageListeners = [];
+    window.__pmPageListeners = window.__pmPageListeners || [];
+    window.__pmWindowListeners = window.__pmWindowListeners || [];
     window.__pmExecutingPageScript = false;
-    var _originalAEL = document.addEventListener;
-    
+
+    var _originalDocAEL = document.addEventListener;
+    var _originalWinAEL = window.addEventListener;
+
     document.addEventListener = function(type, listener, options) {
-        if (window.__pmExecutingPageScript && type !== 'DOMContentLoaded') {
+        if (window.__pmExecutingPageScript && type !== "DOMContentLoaded") {
             window.__pmPageListeners.push({ type: type, listener: listener, options: options });
         }
-        return _originalAEL.call(document, type, listener, options);
+        return _originalDocAEL.call(document, type, listener, options);
+    };
+
+    window.addEventListener = function(type, listener, options) {
+        if (window.__pmExecutingPageScript && type !== "load") {
+            window.__pmWindowListeners.push({ type: type, listener: listener, options: options });
+        }
+        return _originalWinAEL.call(window, type, listener, options);
     };
 
     function cleanupPageListeners() {
@@ -39,9 +65,34 @@
             });
             window.__pmPageListeners = [];
         }
+        if (window.__pmWindowListeners) {
+            window.__pmWindowListeners.forEach(function(l) {
+                window.removeEventListener(l.type, l.listener, l.options);
+            });
+            window.__pmWindowListeners = [];
+        }
+    }
+
+    function cleanupPageAssets() {
+        document.querySelectorAll('script[data-pm-page-script="1"]').forEach(function(el) {
+            el.remove();
+        });
+        document.querySelectorAll('style[data-pm-page-style="1"]').forEach(function(el) {
+            el.remove();
+        });
     }
 
     // ─── Helpers ────────────────────────────────────────────────────────────────
+    function stripAssetHash(filename) {
+        // Loại bỏ mã hash 12 ký tự hex của WhiteNoise CompressedManifestStaticFilesStorage
+        return String(filename || "").replace(/\.[0-9a-f]{12}(\.(?:js|css))$/i, "$1");
+    }
+
+    function getCleanAssetName(src) {
+        var raw = String(src || "").split("/").pop().split("?")[0].split("#")[0];
+        return stripAssetHash(raw);
+    }
+
     function shouldIntercept(url) {
         try {
             var p = new URL(url, window.location.origin);
@@ -50,6 +101,7 @@
             for (var i = 0; i < EXCLUDED.length; i++) {
                 if (path.startsWith(EXCLUDED[i])) return false;
             }
+            if (path === "/") return true;
             for (var j = 0; j < INCLUDED.length; j++) {
                 if (path === INCLUDED[j] || path.startsWith(INCLUDED[j])) return true;
             }
@@ -58,7 +110,7 @@
     }
 
     function isShell(src) {
-        var fn = src.split("/").pop().split("?")[0];
+        var fn = getCleanAssetName(src);
         for (var i = 0; i < SHELL.length; i++) {
             if (fn === SHELL[i]) return true;
         }
@@ -72,34 +124,63 @@
         } catch (e) { return false; }
     }
 
+    function withTimeout(promise, ms, fallbackValue) {
+        return new Promise(function(resolve) {
+            var settled = false;
+            var timer = setTimeout(function() {
+                if (!settled) {
+                    settled = true;
+                    resolve(fallbackValue);
+                }
+            }, ms);
+            Promise.resolve(promise).then(function(val) {
+                if (!settled) {
+                    settled = true;
+                    clearTimeout(timer);
+                    resolve(val);
+                }
+            }).catch(function() {
+                if (!settled) {
+                    settled = true;
+                    clearTimeout(timer);
+                    resolve(fallbackValue);
+                }
+            });
+        });
+    }
+
     /**
      * Fetch a script's source, then execute it with a DOMContentLoaded shim
      * so that scripts using document.addEventListener('DOMContentLoaded', fn)
      * work correctly in AJAX navigation context.
-     * We cache the text code, but RE-EXECUTE it on every navigation so events re-bind.
      */
     var _scriptTextCache = {};
-    function fetchAndRun(src) {
+    function fetchAndRun(src, navSeq) {
+        if (navSeq !== _navSeq) return Promise.resolve();
         var fetchPromise;
         if (_scriptTextCache[src]) {
             fetchPromise = Promise.resolve(_scriptTextCache[src]);
         } else {
-            fetchPromise = fetch(src, { credentials: "same-origin" , cache: 'no-store'})
-                .then(function (r) {
-                    if (!r.ok) throw new Error("Script fetch failed: " + r.status + " " + src);
-                    return r.text();
-                })
-                .then(function (code) {
-                    _scriptTextCache[src] = code;
-                    return code;
-                });
+            fetchPromise = withTimeout(
+                fetch(src, { credentials: "same-origin", cache: "default" })
+                    .then(function (r) {
+                        if (!r.ok) throw new Error("Script fetch failed: " + r.status + " " + src);
+                        return r.text();
+                    })
+                    .then(function (code) {
+                        _scriptTextCache[src] = code;
+                        return code;
+                    }),
+                SCRIPT_TIMEOUT_MS,
+                null
+            );
         }
 
         return fetchPromise
             .then(function (code) {
+                if (!code || navSeq !== _navSeq) return;
                 var s = document.createElement("script");
-                // Shim: intercept DOMContentLoaded → fire immediately via setTimeout
-                // Also track that we are executing a page script to collect global event listeners
+                s.setAttribute("data-pm-page-script", "1");
                 s.textContent =
                     "(function(){\n" +
                     "var _oldExec = window.__pmExecutingPageScript;\n" +
@@ -120,12 +201,10 @@
 
     /**
      * Execute external CDN script (not same-origin) — just append <script src>.
-     * Cannot be shimmed for DOMContentLoaded, but CDN libs usually don't use it.
      */
     var _executedExternalScripts = {};
     function loadExternalScript(src) {
-        return new Promise(function(resolve) {
-            // If already loaded, skip
+        return withTimeout(new Promise(function(resolve) {
             if (document.querySelector('script[src="' + src + '"]') || _executedExternalScripts[src]) {
                 resolve(); return;
             }
@@ -133,14 +212,15 @@
             var s = document.createElement("script");
             s.src = src;
             s.onload = resolve;
-            s.onerror = resolve; // don't block on CDN failure
+            s.onerror = resolve;
             document.body.appendChild(s);
-        });
+        }), SCRIPT_TIMEOUT_MS, null);
     }
 
-    function runInlineScript(code) {
-        // Also shim DOMContentLoaded for inline scripts
+    function runInlineScript(code, navSeq) {
+        if (navSeq !== undefined && navSeq !== _navSeq) return;
         var s = document.createElement("script");
+        s.setAttribute("data-pm-page-script", "1");
         s.textContent =
             "(function(){\n" +
             "var _oldExec = window.__pmExecutingPageScript;\n" +
@@ -153,6 +233,33 @@
             "try{" + code + "\n}finally{document.addEventListener=_AEL; window.__pmExecutingPageScript = _oldExec;}\n" +
             "})();";
         document.body.appendChild(s);
+    }
+
+    function ensureStylesheetsLoaded(doc) {
+        var existingNames = {};
+        document.head.querySelectorAll("link[rel=stylesheet]").forEach(function (lk) {
+            var n = getCleanAssetName(lk.getAttribute("href") || lk.href);
+            if (n) existingNames[n] = true;
+        });
+
+        var cssPromises = [];
+        doc.querySelectorAll("link[rel=stylesheet]").forEach(function (lk) {
+            var href = lk.getAttribute("href") || lk.href;
+            var cleanName = getCleanAssetName(href);
+            if (!cleanName || existingNames[cleanName]) return;
+            existingNames[cleanName] = true;
+
+            var clone = lk.cloneNode();
+            clone.setAttribute("data-pm-page-css", "1");
+            var p = withTimeout(new Promise(function (resolve) {
+                clone.onload = resolve;
+                clone.onerror = resolve;
+            }), CSS_LOAD_TIMEOUT_MS, null);
+            cssPromises.push(p);
+            document.head.appendChild(clone);
+        });
+
+        return Promise.all(cssPromises);
     }
 
     function updateActive(pathname) {
@@ -217,19 +324,37 @@
         });
     }
 
-    // ─── Prefetch ────────────────────────────────────────────────────────────────
+    // ─── Prefetch (Debounce + TTL + Concurrency Limit) ──────────────────────────
     function prefetch(url) {
         if (!shouldIntercept(url)) return;
-        if (_prefetchCache[url]) return;
-        _prefetchCache[url] = fetch(url, {
+        var existing = _prefetchCache[url];
+        if (existing && existing.expiresAt > Date.now()) return;
+        if (_activePrefetches >= MAX_CONCURRENT_PREFETCH) return;
+
+        _activePrefetches += 1;
+        var p = fetch(url, {
             headers: { "X-Requested-With": "XMLHttpRequest" },
             credentials: "same-origin"
         })
         .then(function (r) {
-            if (!r.ok || !shouldIntercept(r.url)) { delete _prefetchCache[url]; return null; }
+            if (!r.ok || !shouldIntercept(r.url)) {
+                delete _prefetchCache[url];
+                return null;
+            }
             return r.text();
         })
-        .catch(function () { delete _prefetchCache[url]; return null; });
+        .catch(function () {
+            delete _prefetchCache[url];
+            return null;
+        })
+        .finally(function () {
+            _activePrefetches = Math.max(0, _activePrefetches - 1);
+        });
+
+        _prefetchCache[url] = {
+            promise: p,
+            expiresAt: Date.now() + PREFETCH_TTL_MS
+        };
     }
 
     // ─── Core navigate ───────────────────────────────────────────────────────────
@@ -260,13 +385,19 @@
 
     function navigate(url, push) {
         if (!shouldIntercept(url)) { window.location.href = url; return; }
-        if (_navigating) return;
-        _navigating = true;
+
+        // Hủy điều hướng cũ nếu user bấm trang mới hoặc bấm Back/Forward liên tiếp
+        if (_navController) {
+            try { _navController.abort(); } catch (e) {}
+        }
+        var mySeq = ++_navSeq;
+        _navController = typeof AbortController !== "undefined" ? new AbortController() : null;
+        var signal = _navController ? _navController.signal : undefined;
 
         showLoader();
         cleanupBootstrap();
         cleanupPageListeners();
-        
+
         // Đóng các panel của player (Queue, Devices, Lyrics) để tránh block màn hình
         if (typeof window.closeAllPlayerPanels === 'function') {
             window.closeAllPlayerPanels();
@@ -280,28 +411,32 @@
             else { resolve(); }
         });
 
-        // Get HTML — use prefetch cache if available
-        var htmlPromise = _prefetchCache[url]
-            ? _prefetchCache[url]
-            : fetch(url, { headers: { "X-Requested-With": "XMLHttpRequest" }, credentials: "same-origin", cache: "no-store" })
-                .then(function (r) {
-                    if (!r.ok) throw new Error(r.status);
-                    if (!shouldIntercept(r.url)) { 
-                        console.error("[Router] redirect fallback! r.url:", r.url, "Original url:", url);
-                        window.location.href = r.url; 
-                        return Promise.reject("redirect"); 
-                    }
-                    return r.text();
-                });
-
-        // Delete from cache after use (so re-navigating gets fresh content)
+        // Get HTML — use valid prefetch cache if not expired
+        var cached = _prefetchCache[url];
         delete _prefetchCache[url];
+        var htmlPromise = (cached && cached.expiresAt > Date.now())
+            ? cached.promise
+            : fetch(url, {
+                headers: { "X-Requested-With": "XMLHttpRequest" },
+                credentials: "same-origin",
+                cache: "no-store",
+                signal: signal
+            }).then(function (r) {
+                if (!r.ok) throw new Error("HTTP " + r.status);
+                if (!shouldIntercept(r.url)) {
+                    console.warn("[Router] redirect fallback:", r.url);
+                    window.location.href = r.url;
+                    return Promise.reject("redirect");
+                }
+                return r.text();
+            });
 
         Promise.all([htmlPromise, fadePromise])
             .then(function (results) {
+                if (mySeq !== _navSeq) return Promise.reject("aborted");
+
                 var html = results[0];
                 if (!html) {
-                    console.error("[Router] HTML is empty!");
                     window.location.href = url;
                     return Promise.reject("redirect");
                 }
@@ -309,139 +444,127 @@
                 var doc = new DOMParser().parseFromString(html, "text/html");
                 var newMain = doc.querySelector("main.main-content");
                 currMain = document.querySelector("main.main-content");
-                if (!newMain || !currMain) { 
-                    console.error("[Router] bad-structure fallback! newMain:", !!newMain, "currMain:", !!currMain, "HTML preview:", html.substring(0, 300));
-                    window.location.href = url; 
-                    return Promise.reject("bad-structure"); 
+                if (!newMain || !currMain) {
+                    console.error("[Router] bad-structure fallback! newMain:", !!newMain, "currMain:", !!currMain);
+                    window.location.href = url;
+                    return Promise.reject("bad-structure");
                 }
 
-                // Swap content
-                // currMain.innerHTML = newMain.innerHTML;
-                
-                // Swap Modals and Offcanvas (excluding global ones)
-                var globalIds = [
-                    "playlistFormModal", "logoutConfirmModal", "addFriendModal",
-                    "mobileMenuOffcanvas", "leftSidebar",
-                    // Modal đăng bài — phải giữ lại khi SPA điều hướng
-                    "createPostModal", "postFeelingModal", "postTagFriendsModal",
-                    "postShareMusicModal", "commentPostModal",
-                    "editPostModal", "deletePostModal"
-                ];
-                var oldOverlays = Array.from(document.querySelectorAll("body > .modal, body > .offcanvas, .app-container > .modal, .app-container > .offcanvas"));
-                oldOverlays.forEach(function (m) {
-                    if (m.id && globalIds.indexOf(m.id) === -1) {
-                        m.remove();
-                    }
-                });
-                var newOverlays = Array.from(doc.querySelectorAll("body > .modal, body > .offcanvas, .app-container > .modal, .app-container > .offcanvas"));
-                newOverlays.forEach(function (m) {
-                    if (m.id && globalIds.indexOf(m.id) === -1) {
-                        // Append inside app-container if possible, else body
-                        var appContainer = document.querySelector(".app-container");
-                        (appContainer || document.body).appendChild(m);
-                    }
-                });
+                // Chờ CSS trang mới tải xong trước khi swap DOM để tránh nhảy layout (FE-2)
+                return ensureStylesheetsLoaded(doc).then(function () {
+                    if (mySeq !== _navSeq) return Promise.reject("aborted");
 
-                // Update title
-                var t = doc.querySelector("title");
-                if (t) document.title = t.textContent;
+                    // Dọn script và style inline của trang cũ
+                    cleanupPageAssets();
 
-                // Inject new CSS links
-                doc.querySelectorAll("link[rel=stylesheet]").forEach(function (lk) {
-                    var fn = lk.href.split("/").pop().split("?")[0];
-                    if (!document.querySelector('link[href*="' + fn + '"]')) {
-                        document.head.appendChild(lk.cloneNode());
-                    }
-                });
+                    // Swap Modals and Offcanvas (excluding global ones)
+                    var globalIds = [
+                        "playlistFormModal", "logoutConfirmModal", "addFriendModal",
+                        "mobileMenuOffcanvas", "leftSidebar",
+                        "createPostModal", "postFeelingModal", "postTagFriendsModal",
+                        "postShareMusicModal", "commentPostModal",
+                        "editPostModal", "deletePostModal"
+                    ];
+                    Array.from(document.querySelectorAll("body > .modal, body > .offcanvas, .app-container > .modal, .app-container > .offcanvas"))
+                        .forEach(function (m) {
+                            if (m.id && globalIds.indexOf(m.id) === -1) m.remove();
+                        });
+                    Array.from(doc.querySelectorAll("body > .modal, body > .offcanvas, .app-container > .modal, .app-container > .offcanvas"))
+                        .forEach(function (m) {
+                            if (m.id && globalIds.indexOf(m.id) === -1) {
+                                var appContainer = document.querySelector(".app-container");
+                                (appContainer || document.body).appendChild(m);
+                            }
+                        });
 
-                // Inject new head <style> blocks (page-specific inline CSS)
-                doc.querySelectorAll("head style:not([id])").forEach(function (st) {
-                    var clone = document.createElement("style");
-                    clone.textContent = st.textContent;
-                    document.head.appendChild(clone);
-                });
+                    // Update title
+                    var t = doc.querySelector("title");
+                    if (t) document.title = t.textContent;
 
-                // Swap content
-                currMain.innerHTML = newMain.innerHTML;
-                fadeIn(currMain);
+                    // Inject new head <style> blocks (page-specific inline CSS, đánh dấu để dọn ở lần sau)
+                    var existingStyles = {};
+                    document.head.querySelectorAll("style").forEach(function (st) {
+                        existingStyles[st.textContent] = true;
+                    });
+                    doc.querySelectorAll("head style:not([id])").forEach(function (st) {
+                        if (existingStyles[st.textContent]) return;
+                        var clone = document.createElement("style");
+                        clone.setAttribute("data-pm-page-style", "1");
+                        clone.textContent = st.textContent;
+                        document.head.appendChild(clone);
+                    });
 
-                // Run inline scripts inside <main> (e.g. window.ALBUM_CONFIG)
-                Array.from(currMain.querySelectorAll("script:not([src])")).forEach(function (s) {
-                    runInlineScript(s.textContent);
-                });
+                    // Swap content & cập nhật URL ngay lập tức
+                    currMain.innerHTML = newMain.innerHTML;
+                    fadeIn(currMain);
+                    var sc = document.querySelector("main.main-content .content-scroll");
+                    if (sc) sc.scrollTop = 0;
+                    if (push) history.pushState({ url: url }, "", url);
+                    updateActive(new URL(url, window.location.origin).pathname);
 
-                // Build a sequential chain to maintain script execution order
-                var chain = Promise.resolve();
+                    // Run inline scripts inside <main>
+                    Array.from(currMain.querySelectorAll("script:not([src])")).forEach(function (s) {
+                        runInlineScript(s.textContent, mySeq);
+                    });
 
-                // SAFETY-NET: handle script[src] inside <main> from new doc
-                // (normally scripts should be in <body>, but some pages may place them inside main)
-                Array.from(doc.querySelectorAll("main.main-content script[src]")).forEach(function (script) {
-                    var src = script.getAttribute("src");
-                    if (!src) return;
-                    var fullSrc;
-                    try { fullSrc = new URL(src, window.location.origin).href; } catch (e) { return; }
-                    var bare = fullSrc.split("?")[0];
-                    if (isShell(bare)) return;
-                    if (isExternal(fullSrc)) {
-                        chain = chain.then(function () { return loadExternalScript(fullSrc); });
-                    } else {
-                        chain = chain.then(function () { return fetchAndRun(fullSrc); });
-                    }
-                });
+                    var chain = Promise.resolve();
 
-                // Collect body scripts in DOCUMENT ORDER, skip shell scripts
-                // Filter out scripts inside <main> because they were already handled above
-                var bodyScripts = Array.from(doc.querySelectorAll("body script")).filter(function(s) {
-                    return !s.closest("main.main-content");
-                });
-
-                // Build sequential chain (continue from main scripts chain)
-                bodyScripts.forEach(function (script) {
-                    var src = script.getAttribute("src");
-                    if (src) {
+                    Array.from(doc.querySelectorAll("main.main-content script[src]")).forEach(function (script) {
+                        var src = script.getAttribute("src");
+                        if (!src) return;
                         var fullSrc;
                         try { fullSrc = new URL(src, window.location.origin).href; } catch (e) { return; }
-                        var bare = fullSrc.split("?")[0];
-                        if (isShell(bare)) return; // skip shell
+                        if (isShell(fullSrc)) return;
                         if (isExternal(fullSrc)) {
-                            // CDN script — load via <script src>
                             chain = chain.then(function () { return loadExternalScript(fullSrc); });
                         } else {
-                            // Same-origin page script — fetch+shim
-                            chain = chain.then(function () { return fetchAndRun(fullSrc); });
+                            chain = chain.then(function () { return fetchAndRun(fullSrc, mySeq); });
                         }
-                    } else {
-                        // Inline script (e.g. window.USER_IS_AUTHENTICATED)
-                        var code = script.textContent;
-                        chain = chain.then(function () { runInlineScript(code); });
-                    }
-                });
+                    });
 
-                return chain.then(function() {
-                    // Re-init Bootstrap Dropdown
-                    if (typeof window.bootstrap !== 'undefined') {
-                        document.querySelectorAll('[data-bs-toggle="dropdown"]').forEach(function(el) {
-                            try {
-                                var existing = bootstrap.Dropdown.getInstance(el);
-                                if (existing) existing.dispose();
-                                new bootstrap.Dropdown(el);
-                            } catch(e) {}
-                        });
-                        // Re-init Offcanvas
-                        document.querySelectorAll('[data-bs-toggle="offcanvas"]').forEach(function(el) {
-                            try { new bootstrap.Offcanvas(document.querySelector(el.dataset.bsTarget)); } catch(e) {}
-                        });
-                    }
+                    var bodyScripts = Array.from(doc.querySelectorAll("body script")).filter(function(s) {
+                        return !s.closest("main.main-content");
+                    });
+
+                    bodyScripts.forEach(function (script) {
+                        var src = script.getAttribute("src");
+                        if (src) {
+                            var fullSrc;
+                            try { fullSrc = new URL(src, window.location.origin).href; } catch (e) { return; }
+                            if (isShell(fullSrc)) return;
+                            if (isExternal(fullSrc)) {
+                                chain = chain.then(function () { return loadExternalScript(fullSrc); });
+                            } else {
+                                chain = chain.then(function () { return fetchAndRun(fullSrc, mySeq); });
+                            }
+                        } else {
+                            var code = script.textContent;
+                            chain = chain.then(function () { runInlineScript(code, mySeq); });
+                        }
+                    });
+
+                    return chain.then(function() {
+                        if (mySeq !== _navSeq) return;
+                        if (typeof window.bootstrap !== 'undefined') {
+                            document.querySelectorAll('[data-bs-toggle="dropdown"]').forEach(function(el) {
+                                try {
+                                    var existing = bootstrap.Dropdown.getInstance(el);
+                                    if (existing) existing.dispose();
+                                    new bootstrap.Dropdown(el);
+                                } catch(e) {}
+                            });
+                            document.querySelectorAll('[data-bs-toggle="offcanvas"]').forEach(function(el) {
+                                try {
+                                    var target = document.querySelector(el.dataset.bsTarget);
+                                    if (target) bootstrap.Offcanvas.getOrCreateInstance(target);
+                                } catch(e) {}
+                            });
+                        }
+                    });
                 });
-            })
-            .then(function () {
-                // Scroll to top
-                var sc = document.querySelector("main.main-content .content-scroll");
-                if (sc) sc.scrollTop = 0;
-                if (push) history.pushState({ url: url }, "", url);
-                updateActive(new URL(url, window.location.origin).pathname);
             })
             .catch(function (err) {
+                if (err === "aborted" || (err && err.name === "AbortError")) return;
                 if (currMain) currMain.style.opacity = "1";
                 if (err !== "redirect" && err !== "bad-structure") {
                     console.warn("[Router] fallback:", err);
@@ -449,8 +572,10 @@
                 }
             })
             .finally(function () {
-                hideLoader();
-                _navigating = false;
+                if (mySeq === _navSeq) {
+                    hideLoader();
+                    _navController = null;
+                }
             });
     }
 
@@ -469,14 +594,13 @@
         if (!shouldIntercept(fullUrl)) return;
         e.preventDefault();
         if (fullUrl === window.location.href) {
-            // Nếu bấm vào chính trang hiện tại, chỉ load lại nội dung qua SPA (không lưu lịch sử đúp)
             navigate(fullUrl, false);
         } else {
             navigate(fullUrl, true);
         }
     });
 
-    // Hover: prefetch to reduce perceived latency
+    // Hover: debounced prefetch
     document.addEventListener("mouseover", function (e) {
         var link = e.target.closest("a[href]");
         if (!link) return;
@@ -484,7 +608,11 @@
         if (!href || href.indexOf("javascript") === 0 || href.indexOf("#") === 0) return;
         var fullUrl;
         try { fullUrl = new URL(href, window.location.origin).href; } catch (e2) { return; }
-        if (fullUrl !== window.location.href) prefetch(fullUrl);
+        if (fullUrl === window.location.href) return;
+        clearTimeout(_prefetchTimer);
+        _prefetchTimer = setTimeout(function () {
+            prefetch(fullUrl);
+        }, PREFETCH_DEBOUNCE_MS);
     });
 
     // Back/Forward
@@ -496,5 +624,6 @@
     history.replaceState({ url: window.location.href }, "", window.location.href);
 
     window.pmNavigate = navigate;
-    window.pmPrefetch  = prefetch;
+    window.pmPrefetch = prefetch;
+    window.__pmRouterIsShell = isShell;
 })();

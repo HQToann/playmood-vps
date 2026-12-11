@@ -763,9 +763,6 @@
         </div>
     </div>
 
-
-    <script src="{% static 'js/main.js' %}?v=2.2"></script>
-
     <script>
         window.TARGET_USER_ID = "{{ target_user.id|default:request.user.id }}";
         window.CURRENT_USER_ID = "{{ request.user.id|default:'' }}";

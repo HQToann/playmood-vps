@@ -1,5 +1,7 @@
 // static/js/chat.js - Logic kết nối WebSocket chat, tải cuộc trò chuyện, gửi/nhận tin nhắn và ảnh
-// static/js/chat.js
+(function () {
+if (window.__pmChatInitialized) return;
+window.__pmChatInitialized = true;
 
 var chatSocket = null;
 var currentConversationId = null;
@@ -856,3 +858,4 @@ function hideTypingIndicator() {
 function scrollToBottom() {
     chatBody.scrollTop = chatBody.scrollHeight;
 }
+})();

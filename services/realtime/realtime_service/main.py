@@ -488,9 +488,9 @@ async def ws_chat(ws: WebSocket, conv_id: str):
                         "type": "new_message",
                         "data": new_msg
                     })
-                    # Bắn thông báo Toast chuông cho người nhận ở màn hình ngoài
+                    # Bắn thông báo Toast chuông cho người nhận ở màn hình ngoài (plain text, client render qua textContent)
                     recipients = await _get_other_participants(conv_id, user["id"])
-                    content_preview = new_msg.get("content", "")
+                    content_preview = " ".join((new_msg.get("content") or "").split())
                     short_content = (content_preview[:50] + "...") if len(content_preview) > 50 else content_preview
                     for rid in recipients:
                         await hub.publish(f"user_{rid}", {
