@@ -75,6 +75,7 @@ ufw allow from "$VM1_IP" to any port 3100 proto tcp
 ufw allow from "$VM2_IP" to any port 3100 proto tcp
 ufw allow from "$VM3_IP" to any port 3100 proto tcp
 ufw allow from "$VM4_IP" to any port 3100 proto tcp
+ufw route allow from 172.16.0.0/12 to any port 3100 proto tcp
 for admin_addr in "${CLEAN_ADMINS[@]}"; do
   ufw allow from "$admin_addr" to any port 3000 proto tcp
 done

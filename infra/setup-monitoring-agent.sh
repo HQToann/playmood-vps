@@ -57,6 +57,11 @@ docker compose -f "$AGENT_DIR/docker-compose.yml" up -d
 
 log "[mon-agent] Chỉ mở cổng 9100/tcp cho Prometheus tại $MONITORING_IP"
 ufw allow from "$MONITORING_IP" to any port 9100 proto tcp
+local_ips="$(ip -o -4 addr show 2>/dev/null || true)"
+if grep -qF " ${MONITORING_IP}/" <<< "$local_ips"; then
+  # Prometheus chạy trong Docker bridge trên chính host MONITORING_IP cần gọi được node_exporter (network_mode: host)
+  ufw allow from 172.16.0.0/12 to any port 9100 proto tcp
+fi
 ufw --force enable
 
 log "[mon-agent] XONG trên $VM_ROLE."
