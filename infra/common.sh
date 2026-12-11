@@ -124,12 +124,15 @@ install_docker() {
 detect_ext_iface() {
   local my_ip="$1"
   local iface=""
-  iface="$(ip -o -4 addr show 2>/dev/null | awk -v ip="$my_ip" '$4 ~ "^"ip"/" {print $2; exit}')"
+  local ip_out="" route_out=""
+  ip_out="$(ip -o -4 addr show 2>/dev/null || true)"
+  iface="$(awk -v ip="$my_ip" '$4 ~ "^"ip"/" {print $2; exit}' <<< "$ip_out")"
   if [[ -z "$iface" && -n "${NET_IFACE:-}" ]] && ip link show "$NET_IFACE" >/dev/null 2>&1; then
     iface="$NET_IFACE"
   fi
   if [[ -z "$iface" ]]; then
-    iface="$(ip route show default 2>/dev/null | awk '/default/ {print $5; exit}')"
+    route_out="$(ip route show default 2>/dev/null || true)"
+    iface="$(awk '/default/ {print $5; exit}' <<< "$route_out")"
   fi
   echo "$iface"
 }

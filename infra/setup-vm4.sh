@@ -158,9 +158,10 @@ for t in $KAFKA_TOPICS; do
     --create --if-not-exists --topic "$t" \
     --partitions "$KAFKA_PARTITIONS" --replication-factor 1
 
-  current_parts="$(docker exec playmood-kafka /opt/kafka/bin/kafka-topics.sh \
+  describe_out="$(docker exec playmood-kafka /opt/kafka/bin/kafka-topics.sh \
     --bootstrap-server localhost:9092 "${KAFKA_ADMIN_ARGS[@]}" \
-    --describe --topic "$t" | awk -F'PartitionCount:[[:space:]]*' 'NF>1 {split($2,a,"[[:space:]]+"); print a[1]; exit}')"
+    --describe --topic "$t")"
+  current_parts="$(awk -F'PartitionCount:[[:space:]]*' 'NF>1 {split($2,a,"[[:space:]]+"); print a[1]; exit}' <<< "$describe_out")"
   if [[ -n "$current_parts" && "$current_parts" -lt "$KAFKA_PARTITIONS" ]]; then
     log "[$ROLE] Tăng partition cho topic '$t': $current_parts -> $KAFKA_PARTITIONS"
     docker exec playmood-kafka /opt/kafka/bin/kafka-topics.sh \
