@@ -170,9 +170,12 @@ for t in $KAFKA_TOPICS; do
   fi
 done
 
-log "[$ROLE] Firewall: chỉ cho vm1, vm2 vào cổng 9092 ở cả UFW và DOCKER-USER"
+log "[$ROLE] Firewall: chỉ cho vm1, vm2 (và nội bộ Docker/VM4 cho advertised listener) vào cổng 9092 ở cả UFW và DOCKER-USER"
 ufw allow from "$VM1_IP" to any port 9092 proto tcp
 ufw allow from "$VM2_IP" to any port 9092 proto tcp
+ufw allow from "$VM4_IP" to any port 9092 proto tcp
+ufw allow from 172.16.0.0/12 to any port 9092 proto tcp
+ufw route allow from 172.16.0.0/12 to any port 9092 proto tcp
 ufw --force enable
 setup_docker_firewall "$ROLE" "$VM4_IP" "$COMPOSE_DIR" "9092" "$VM1_IP,$VM2_IP"
 
