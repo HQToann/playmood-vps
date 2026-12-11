@@ -48,10 +48,11 @@ jobs:
         if: steps.code.outputs.ready == 'true'
         run: |
           docker run --rm \
-            -v "$PWD/services/realtime:/app" \
+            -v "$PWD/services/realtime:/src:ro" \
             -w /app \
             python:3.11-slim sh -c '
               set -e
+              cp -a /src/. /app/
               pip install --no-cache-dir -r requirements.txt pip-audit
               pip-audit -r requirements.txt
               python -m compileall -q realtime_service

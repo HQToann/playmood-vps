@@ -48,7 +48,7 @@ jobs:
         if: steps.code.outputs.ready == 'true'
         run: |
           docker run --rm \
-            -v "$PWD/services/web:/app" \
+            -v "$PWD/services/web:/src:ro" \
             -w /app \
             -e SECRET_KEY="ci-test-dummy-secret-key-not-for-production" \
             -e DEBUG="False" \
@@ -67,6 +67,7 @@ jobs:
             -e ADMIN_URL_PATH="admin/" \
             python:3.11-slim sh -c '
               set -e
+              cp -a /src/. /app/
               pip install --no-cache-dir -r requirements.txt pip-audit
               pip-audit -r requirements.txt
               python -m compileall -q .
