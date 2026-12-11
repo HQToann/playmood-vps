@@ -57,39 +57,58 @@ document.addEventListener('DOMContentLoaded', () => {
                     else if (diffHours < 24) timeText = `${diffHours} giờ trước`;
                     else timeText = `${diffDays} ngày trước`;
 
+                    const esc = window.escapeHtml || (v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
+                    const safeUrl = window.safeUrl || ((u, fb = '') => (!u || !/^(https?:\/\/|\/(?!\/))/i.test(String(u).trim())) ? fb : String(u).trim());
+
+                    let activityPlainText = '';
                     if (friend.mood) {
-                        const moodEmoji = friend.mood.mood_type?.emoji ? `<span style="font-size: 1.1rem; margin-bottom: 2px; display: inline-block;">${friend.mood.mood_type.emoji}</span>` : `<i class="bi bi-emoji-smile text-warning"></i>`;
+                        const moodEmoji = friend.mood.mood_type?.emoji ? `<span style="font-size: 1.1rem; margin-bottom: 2px; display: inline-block;">${esc(friend.mood.mood_type.emoji)}</span>` : `<i class="bi bi-emoji-smile text-warning"></i>`;
                         const defaultText = friend.mood.mood_type ? friend.mood.mood_type.name : '';
                         const textToShow = friend.mood.status_text || defaultText;
-                        const statusTextHTML = textToShow ? ` <span style="color: rgba(255,255,255,0.85);">${textToShow}</span>` : '';
+                        const statusTextHTML = textToShow ? ` <span style="color: rgba(255,255,255,0.85);">${esc(textToShow)}</span>` : '';
                         activityText = `${moodEmoji}${statusTextHTML}`;
+                        activityPlainText = `${friend.mood.mood_type?.emoji || ''} ${textToShow || ''}`.trim();
                         if (activity && activity.activity_type === 'playing' && activity.song) {
-                            activityText += `<br><div style="margin-top: 2px; display: flex; align-items: center;"><i class="bi bi-music-note-beamed text-info" style="font-size: 0.85rem; margin-right: 2px;"></i> <div class="marquee-wrapper" style="flex-grow: 1; min-width: 0; max-width: 120px; height: 16px;"><div class="marquee-left"><span class="marquee-text text-white" style="font-size: 0.75rem; padding-right: 20px;">${activity.song.title}</span><span class="marquee-text text-white" style="font-size: 0.75rem; padding-right: 20px;">${activity.song.title}</span></div></div></div>`;
+                            const safeTitle = esc(activity.song.title);
+                            activityText += `<br><div style="margin-top: 2px; display: flex; align-items: center;"><i class="bi bi-music-note-beamed text-info" style="font-size: 0.85rem; margin-right: 2px;"></i> <div class="marquee-wrapper" style="flex-grow: 1; min-width: 0; max-width: 120px; height: 16px;"><div class="marquee-left"><span class="marquee-text text-white" style="font-size: 0.75rem; padding-right: 20px;">${safeTitle}</span><span class="marquee-text text-white" style="font-size: 0.75rem; padding-right: 20px;">${safeTitle}</span></div></div></div>`;
+                            activityPlainText = `${activityPlainText} • ${activity.song.title}`.trim();
                         } else if (friend.mood.song) {
-                            activityText += `<br><div style="margin-top: 2px; display: flex; align-items: center;"><i class="bi bi-music-note-beamed text-info" style="font-size: 0.85rem; margin-right: 2px;"></i> <div class="marquee-wrapper" style="flex-grow: 1; min-width: 0; max-width: 120px; height: 16px;"><div class="marquee-left"><span class="marquee-text text-white" style="font-size: 0.75rem; padding-right: 20px;">${friend.mood.song.title}</span><span class="marquee-text text-white" style="font-size: 0.75rem; padding-right: 20px;">${friend.mood.song.title}</span></div></div></div>`;
+                            const safeTitle = esc(friend.mood.song.title);
+                            activityText += `<br><div style="margin-top: 2px; display: flex; align-items: center;"><i class="bi bi-music-note-beamed text-info" style="font-size: 0.85rem; margin-right: 2px;"></i> <div class="marquee-wrapper" style="flex-grow: 1; min-width: 0; max-width: 120px; height: 16px;"><div class="marquee-left"><span class="marquee-text text-white" style="font-size: 0.75rem; padding-right: 20px;">${safeTitle}</span><span class="marquee-text text-white" style="font-size: 0.75rem; padding-right: 20px;">${safeTitle}</span></div></div></div>`;
+                            activityPlainText = `${activityPlainText} • ${friend.mood.song.title}`.trim();
                         }
                     } else if (activity) {
-                        if (activity.activity_type === 'playing' && activity.song)
-                            activityText = `<div style="display: flex; align-items: center;"><i class="bi bi-music-note-beamed text-info" style="font-size: 0.85rem; margin-right: 2px;"></i> <div class="marquee-wrapper" style="flex-grow: 1; min-width: 0; max-width: 120px; height: 16px;"><div class="marquee-left"><span class="marquee-text text-white" style="font-size: 0.75rem; padding-right: 20px;">${activity.song.title}</span><span class="marquee-text text-white" style="font-size: 0.75rem; padding-right: 20px;">${activity.song.title}</span></div></div></div>`;
-                        else if (activity.activity_type === 'mood')
-                            activityText = `<i class="bi bi-emoji-smile text-warning"></i> ${activity.extra_text}`;
+                        if (activity.activity_type === 'playing' && activity.song) {
+                            const safeTitle = esc(activity.song.title);
+                            activityText = `<div style="display: flex; align-items: center;"><i class="bi bi-music-note-beamed text-info" style="font-size: 0.85rem; margin-right: 2px;"></i> <div class="marquee-wrapper" style="flex-grow: 1; min-width: 0; max-width: 120px; height: 16px;"><div class="marquee-left"><span class="marquee-text text-white" style="font-size: 0.75rem; padding-right: 20px;">${safeTitle}</span><span class="marquee-text text-white" style="font-size: 0.75rem; padding-right: 20px;">${safeTitle}</span></div></div></div>`;
+                            activityPlainText = activity.song.title || '';
+                        } else if (activity.activity_type === 'mood') {
+                            activityText = `<i class="bi bi-emoji-smile text-warning"></i> ${esc(activity.extra_text)}`;
+                            activityPlainText = activity.extra_text || '';
+                        }
                     }
                 } else if (friend.mood) {
-                    const moodEmoji = friend.mood.mood_type?.emoji ? `<span style="font-size: 1.1rem; margin-bottom: 2px; display: inline-block;">${friend.mood.mood_type.emoji}</span>` : `<i class="bi bi-emoji-smile text-warning"></i>`;
+                    const esc = window.escapeHtml || (v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
+                    const moodEmoji = friend.mood.mood_type?.emoji ? `<span style="font-size: 1.1rem; margin-bottom: 2px; display: inline-block;">${esc(friend.mood.mood_type.emoji)}</span>` : `<i class="bi bi-emoji-smile text-warning"></i>`;
                     const defaultText = friend.mood.mood_type ? friend.mood.mood_type.name : '';
                     const textToShow = friend.mood.status_text || defaultText;
-                    const statusTextHTML = textToShow ? ` <span style="color: rgba(255,255,255,0.85);">${textToShow}</span>` : '';
+                    const statusTextHTML = textToShow ? ` <span style="color: rgba(255,255,255,0.85);">${esc(textToShow)}</span>` : '';
                     activityText = `${moodEmoji}${statusTextHTML}`;
+                    activityPlainText = `${friend.mood.mood_type?.emoji || ''} ${textToShow || ''}`.trim();
                     if (friend.mood.song) {
-                        activityText += `<br><div style="margin-top: 2px; display: flex; align-items: center;"><i class="bi bi-music-note-beamed text-info" style="font-size: 0.85rem; margin-right: 2px;"></i> <div class="marquee-wrapper" style="flex-grow: 1; min-width: 0; max-width: 120px; height: 16px;"><div class="marquee-left"><span class="marquee-text text-white" style="font-size: 0.75rem; padding-right: 20px;">${friend.mood.song.title}</span><span class="marquee-text text-white" style="font-size: 0.75rem; padding-right: 20px;">${friend.mood.song.title}</span></div></div></div>`;
+                        const safeTitle = esc(friend.mood.song.title);
+                        activityText += `<br><div style="margin-top: 2px; display: flex; align-items: center;"><i class="bi bi-music-note-beamed text-info" style="font-size: 0.85rem; margin-right: 2px;"></i> <div class="marquee-wrapper" style="flex-grow: 1; min-width: 0; max-width: 120px; height: 16px;"><div class="marquee-left"><span class="marquee-text text-white" style="font-size: 0.75rem; padding-right: 20px;">${safeTitle}</span><span class="marquee-text text-white" style="font-size: 0.75rem; padding-right: 20px;">${safeTitle}</span></div></div></div>`;
+                        activityPlainText = `${activityPlainText} • ${friend.mood.song.title}`.trim();
                     }
                 }
 
+                const safeUrlOuter = window.safeUrl || ((u, fb = '') => (!u || !/^(https?:\/\/|\/(?!\/))/i.test(String(u).trim())) ? fb : String(u).trim());
+                const fallbackAvatar = 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?ixlib=rb-4.0.3&auto=format&fit=crop&w=100&q=80';
                 return {
                     id: friend.id,
                     name: friend.display_name,
-                    avatar: friend.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?ixlib=rb-4.0.3&auto=format&fit=crop&w=100&q=80',
-                    isOnline, activityText, timeText,
+                    avatar: safeUrlOuter(friend.avatar, fallbackAvatar),
+                    isOnline, activityText, activityPlainText: typeof activityPlainText === 'string' ? activityPlainText : '', timeText,
                     lastActiveDate: activity ? new Date(activity.created_at) : new Date(0),
                     mood: friend.mood
                 };
@@ -113,6 +132,8 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function renderFriends(friendsList, isSearch = false) {
+        const esc = window.escapeHtml || (v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
+        const safeUrl = window.safeUrl || ((u, fb = '') => (!u || !/^(https?:\/\/|\/(?!\/))/i.test(String(u).trim())) ? fb : String(u).trim());
         let html = '';
         let onlineCount = 0;
 
@@ -124,20 +145,23 @@ document.addEventListener('DOMContentLoaded', () => {
                 const opacityClass = friend.isOnline ? '' : 'opacity-75';
                 const dotHtml = `<div class="online-dot" style="background-color: ${friend.isOnline ? 'rgb(140, 225, 178)' : 'white'}; border-color: #121929;"></div>`;
                 const activityHtml = friend.activityText
-                    ? `<div class="friend-song mt-1 text-muted-custom" style="font-size:0.75rem;" title="${friend.activityText.replace(/<[^>]*>?/gm, '')}">${friend.activityText}</div>`
+                    ? `<div class="friend-song mt-1 text-muted-custom" style="font-size:0.75rem;" title="${esc(friend.activityPlainText || '')}">${friend.activityText}</div>`
                     : '';
                 const grayscaleClass = friend.isOnline ? '' : 'grayscale';
-                const timeHtml = `<div class="friend-time mt-1 text-muted-custom" style="font-size:0.7rem;">${friend.timeText}</div>`;
+                const timeHtml = `<div class="friend-time mt-1 text-muted-custom" style="font-size:0.7rem;">${esc(friend.timeText)}</div>`;
+                const fallbackAvatar = 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?ixlib=rb-4.0.3&auto=format&fit=crop&w=100&q=80';
+                const safeAvatar = safeUrl(friend.avatar, fallbackAvatar);
+                const profileUrl = `/profile/${encodeURIComponent(friend.id)}/`;
 
                 html += `
-                <div class="friend-item ${opacityClass}" style="display:flex;align-items:center;padding:10px 0;cursor:pointer;" data-user-id="${friend.id}" onclick="if(window.openChat){ window.openChat('${friend.id}', '${friend.name.replace(/'/g, "\\'")}', '${friend.avatar}', ${friend.isOnline}); } else { window.goToPage('/profile/${friend.id}/'); }">
-                    <a href="/profile/${friend.id}/" class="friend-avatar text-decoration-none" style="width:40px;height:40px;position:relative;flex-shrink:0;margin-right:12px;" title="Xem hồ sơ" onclick="event.stopPropagation();">
-                        <img src="${friend.avatar}" alt="Avatar" class="w-100 h-100 rounded-circle object-fit-cover ${grayscaleClass}">
+                <div class="friend-item ${opacityClass}" style="display:flex;align-items:center;padding:10px 0;cursor:pointer;" data-user-id="${esc(friend.id)}" data-friend-name="${esc(friend.name)}" data-friend-avatar="${esc(safeAvatar)}" data-friend-online="${friend.isOnline ? '1' : '0'}">
+                    <a href="${esc(profileUrl)}" class="friend-avatar text-decoration-none" style="width:40px;height:40px;position:relative;flex-shrink:0;margin-right:12px;" title="Xem hồ sơ">
+                        <img src="${esc(safeAvatar)}" alt="Avatar" class="w-100 h-100 rounded-circle object-fit-cover ${grayscaleClass}">
                         ${dotHtml}
                     </a>
                     <div class="friend-info" style="flex-grow:1;overflow:hidden;">
                         <div class="d-flex justify-content-between align-items-center">
-                            <a href="/profile/${friend.id}/" class="friend-name fw-semibold text-white text-decoration-none" style="font-size:0.85rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" onclick="event.stopPropagation();">${friend.name}</a>
+                            <a href="${esc(profileUrl)}" class="friend-name fw-semibold text-white text-decoration-none" style="font-size:0.85rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(friend.name)}</a>
                         </div>
                         ${activityHtml}${timeHtml}
                     </div>
@@ -145,7 +169,24 @@ document.addEventListener('DOMContentLoaded', () => {
             });
         }
 
-        activityContainers.forEach(c => { if (c) c.innerHTML = html; });
+        activityContainers.forEach(c => {
+            if (!c) return;
+            if (!c.dataset.pmFriendDelegated) {
+                c.dataset.pmFriendDelegated = '1';
+                c.addEventListener('click', (e) => {
+                    if (e.target.closest('a[href]')) return;
+                    const item = e.target.closest('.friend-item[data-user-id]');
+                    if (!item) return;
+                    const uid = item.dataset.userId;
+                    if (window.openChat) {
+                        window.openChat(uid, item.dataset.friendName || '', item.dataset.friendAvatar || '', item.dataset.friendOnline === '1');
+                    } else if (window.goToPage) {
+                        window.goToPage(`/profile/${encodeURIComponent(uid)}/`);
+                    }
+                });
+            }
+            c.innerHTML = html;
+        });
         onlineCountElements.forEach(el => {
             if (el) el.innerHTML = `${onlineCount} online <i class="bi bi-people"></i>`;
         });

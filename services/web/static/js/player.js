@@ -764,14 +764,26 @@ async function toggleLike() {
 // ─────────────────────────────────────────────
 // Main playSong function
 // ─────────────────────────────────────────────
-window.playSong = async function (songId, event, fromHistory = false) {
+window.playSong = async function (songId, event, fromHistory = false, forceRestart = false) {
     if (event) {
         event.preventDefault();
         event.stopPropagation();
     }
 
-    // Same song → toggle
+    // Same song → toggle (hoặc phát lại từ đầu nếu bấm phát playlist/album)
     if (currentSongId === String(songId)) {
+        if (forceRestart && globalAudio) {
+            globalAudio.currentTime = 0;
+            globalAudio.play().catch(err => {
+                if (err && err.name === 'AbortError') return;
+                if (err && err.name === 'NotAllowedError') {
+                    if (window.showToast) window.showToast('Trình duyệt chặn tự phát, bấm Play để tiếp tục', 'info');
+                    return;
+                }
+                console.error('Lỗi phát lại bài hát:', err);
+            });
+            return;
+        }
         togglePlay();
         return;
     }
@@ -1038,11 +1050,10 @@ window.playPlaylist = async function (playlistId, event, contextTitle = 'Playlis
             // Xoá sạch danh sách chờ hiện tại trước khi phát playlist
             window._songQueue = [];
             localStorage.setItem('pm_queue', JSON.stringify(window._songQueue));
-    localStorage.setItem('pm_saved_at', Date.now());
             localStorage.setItem('pm_saved_at', Date.now());
 
-            // Play the first song
-            window.playSong(songs[0].id, null, false);
+            // Play the first song (forceRestart=true để không bị tạm dừng nếu đang phát bài đầu)
+            window.playSong(songs[0].id, null, false, true);
 
             // Append the rest to queue with context
             let rest = songs.slice(1);
@@ -1170,6 +1181,30 @@ function renderQueue() {
     var body = document.getElementById('queuePanelBody');
     if (!body) return;
 
+    const esc = window.escapeHtml || (v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
+    const safeUrl = window.safeUrl || ((u, fb = '') => (!u || !/^(https?:\/\/|\/(?!\/))/i.test(String(u).trim())) ? fb : String(u).trim());
+
+    if (!body.dataset.pmQueueDelegated) {
+        body.dataset.pmQueueDelegated = '1';
+        body.addEventListener('click', (e) => {
+            const removeBtn = e.target.closest('[data-queue-action="remove"]');
+            if (removeBtn) {
+                e.stopPropagation();
+                if (window.removeFromQueue) window.removeFromQueue(removeBtn.dataset.songId);
+                return;
+            }
+            const currentEl = e.target.closest('[data-queue-action="play-current"]');
+            if (currentEl) {
+                if (window.playSong) window.playSong(currentEl.dataset.songId);
+                return;
+            }
+            const queueItem = e.target.closest('[data-queue-action="play-queue"]');
+            if (queueItem) {
+                if (window.playSongFromQueue) window.playSongFromQueue(queueItem.dataset.songId);
+            }
+        });
+    }
+
     var html = ``;
 
     // 1. Render "Đang phát" (Currently playing song)
@@ -1178,17 +1213,17 @@ function renderQueue() {
         if (lastSongStr) {
             const currentSong = JSON.parse(lastSongStr);
             const artistName = currentSong.artist ? (currentSong.artist.display_name || currentSong.artist.username || 'Unknown') : 'Unknown';
+            const cover = safeUrl(currentSong.cover_image, '');
             html += `
                 <p style="font-size:0.9rem; font-weight:700; color:white; margin-top: 0px; margin-bottom:12px;">Đang phát</p>
-                <div style="display:flex; align-items:center; gap:10px; padding:8px 6px; border-radius:8px; margin-bottom: 24px;"
-                     onmouseover="this.style.background='rgba(255,255,255,0.06)'" 
-                     onmouseout="this.style.background='transparent'"
-                     onclick="window.playSong && window.playSong('${currentSong.id}')"
-                     style="cursor:pointer; transition:background 0.15s;">
-                    <img src="${currentSong.cover_image || ''}" alt="" style="width:40px; height:40px; border-radius:6px; object-fit:cover; flex-shrink:0;">
+                <div data-queue-action="play-current" data-song-id="${esc(currentSong.id)}"
+                     style="display:flex; align-items:center; gap:10px; padding:8px 6px; border-radius:8px; margin-bottom: 24px; cursor:pointer; transition:background 0.15s;"
+                     onmouseover="this.style.background='rgba(255,255,255,0.06)'"
+                     onmouseout="this.style.background='transparent'">
+                    <img src="${esc(cover)}" alt="" style="width:40px; height:40px; border-radius:6px; object-fit:cover; flex-shrink:0;">
                     <div style="flex:1; min-width:0;">
-                        <div style="font-size:0.875rem; font-weight:600; color:var(--accent-color); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${currentSong.title}</div>
-                        <div style="font-size:0.75rem; color:rgba(255,255,255,0.6); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${artistName}</div>
+                        <div style="font-size:0.875rem; font-weight:600; color:var(--accent-color); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(currentSong.title)}</div>
+                        <div style="font-size:0.75rem; color:rgba(255,255,255,0.6); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(artistName)}</div>
                     </div>
                 </div>
             `;
@@ -1209,22 +1244,23 @@ function renderQueue() {
 
     let currentContext = null;
 
-    window._songQueue.forEach((song, index) => {
+    window._songQueue.forEach((song) => {
         const ctx = song.context || 'Tiếp theo';
         if (ctx !== currentContext) {
-            html += `<p style="font-size:0.8rem; font-weight:700; color:white; margin-top: 16px; margin-bottom:12px;">${ctx}</p>`;
+            html += `<p style="font-size:0.8rem; font-weight:700; color:white; margin-top: 16px; margin-bottom:12px;">${esc(ctx)}</p>`;
             currentContext = ctx;
         }
+        const cover = safeUrl(song.cover, '');
         html += `
-            <div class="q-item" onclick="window.playSongFromQueue && window.playSongFromQueue('${song.id}')" style="display:flex; align-items:center; gap:10px; padding:8px 6px; border-radius:8px; cursor:pointer; transition:background 0.15s;" 
+            <div class="q-item" data-queue-action="play-queue" data-song-id="${esc(song.id)}" style="display:flex; align-items:center; gap:10px; padding:8px 6px; border-radius:8px; cursor:pointer; transition:background 0.15s;" 
                  onmouseover="this.style.background='rgba(255,255,255,0.06)'" 
                  onmouseout="this.style.background='transparent'">
-                <img src="${song.cover}" alt="" style="width:40px; height:40px; border-radius:6px; object-fit:cover; flex-shrink:0;">
+                <img src="${esc(cover)}" alt="" style="width:40px; height:40px; border-radius:6px; object-fit:cover; flex-shrink:0;">
                 <div style="flex:1; min-width:0;">
-                    <div style="font-size:0.875rem; font-weight:600; color:white; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${song.title}</div>
-                    <div style="font-size:0.75rem; color:rgba(255,255,255,0.45); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${song.artist}</div>
+                    <div style="font-size:0.875rem; font-weight:600; color:white; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(song.title)}</div>
+                    <div style="font-size:0.75rem; color:rgba(255,255,255,0.45); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(song.artist)}</div>
                 </div>
-                <button onclick="event.stopPropagation(); window.removeFromQueue('${song.id}')" 
+                <button type="button" data-queue-action="remove" data-song-id="${esc(song.id)}"
                         style="background:none; border:none; color:rgba(255,255,255,0.3); cursor:pointer; padding:4px; border-radius:4px; transition:color 0.15s; flex-shrink:0;"
                         onmouseover="this.style.color='rgba(255,80,80,0.8)'" onmouseout="this.style.color='rgba(255,255,255,0.3)'"
                         title="Xoá khỏi danh sách chờ">

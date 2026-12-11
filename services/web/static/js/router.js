@@ -189,7 +189,7 @@
                     "window.__pmExecutingPageScript = true;\n" +
                     "var _AEL=document.addEventListener;\n" +
                     "document.addEventListener=function(ev,fn,opts){\n" +
-                    "  if(ev==='DOMContentLoaded'){setTimeout(function(){if(window.__pmActiveNavSeq===_myNavSeq)fn();},0);return;}\n" +
+                    "  if(ev==='DOMContentLoaded'){setTimeout(function(){if(window.__pmActiveNavSeq===_myNavSeq){var _e2=window.__pmExecutingPageScript;window.__pmExecutingPageScript=true;try{fn();}finally{window.__pmExecutingPageScript=_e2;}}},0);return;}\n" +
                     "  return _AEL.call(document,ev,fn,opts);\n" +
                     "};\n" +
                     "try{" + code + "\n}finally{document.addEventListener=_AEL; window.__pmExecutingPageScript = _oldExec;}\n" +
@@ -517,6 +517,16 @@
 
                     // Swap content & cập nhật URL ngay lập tức
                     currMain.innerHTML = newMain.innerHTML;
+                    // Gỡ CSS của trang cũ không còn được trang mới sử dụng
+                    var newCssNames = {};
+                    doc.querySelectorAll("link[rel=stylesheet]").forEach(function (lk) {
+                        var n = getCleanAssetName(lk.getAttribute("href") || lk.href);
+                        if (n) newCssNames[n] = true;
+                    });
+                    document.head.querySelectorAll('link[data-pm-page-css="1"]').forEach(function (lk) {
+                        var n = getCleanAssetName(lk.getAttribute("href") || lk.href);
+                        if (!n || !newCssNames[n]) lk.remove();
+                    });
                     fadeIn(currMain);
                     var sc = document.querySelector("main.main-content .content-scroll");
                     if (sc) sc.scrollTop = 0;
@@ -604,6 +614,7 @@
 
     // Click: intercept nav links
     document.addEventListener("click", function (e) {
+        if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
         var link = e.target.closest("a[href]");
         if (!link) return;
         var href = link.getAttribute("href");

@@ -200,23 +200,28 @@
             const result = await res.json();
             if (result.success && result.data && !result.data.is_expired) {
                 const mood = result.data;
-                const gradientFrom = (mood.theme && mood.theme.gradient_from) || (mood.mood_type && mood.mood_type.theme && mood.mood_type.theme.gradient_from) || '#ff758c';
-                const gradientTo = (mood.theme && mood.theme.gradient_to) || (mood.mood_type && mood.mood_type.theme && mood.mood_type.theme.gradient_to) || '#ff7eb3';
+                const esc = window.escapeHtml || (v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
+                const safeHex = (c, fb) => (typeof c === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(c.trim())) ? c.trim() : fb;
+                const rawFrom = (mood.theme && mood.theme.gradient_from) || (mood.mood_type && mood.mood_type.theme && mood.mood_type.theme.gradient_from);
+                const rawTo = (mood.theme && mood.theme.gradient_to) || (mood.mood_type && mood.mood_type.theme && mood.mood_type.theme.gradient_to);
+                const gradientFrom = safeHex(rawFrom, '#ff758c');
+                const gradientTo = safeHex(rawTo, '#ff7eb3');
                 myMoodTag.style.background = `linear-gradient(135deg, ${gradientFrom}, ${gradientTo})`;
                 myMoodTag.style.setProperty('--mood-from', gradientFrom);
                 myMoodWrapper.style.setProperty('--mood-from', gradientFrom);
                 let html = `<div class="d-flex align-items-center gap-1 flex-shrink-0 text-white">`;
                 if (mood.mood_type) {
-                    html += `<span>${mood.mood_type.emoji || '<i class="bi bi-emoji-smile"></i>'}</span> ${mood.mood_type.name}`;
+                    const emojiHtml = mood.mood_type.emoji ? esc(mood.mood_type.emoji) : '<i class="bi bi-emoji-smile"></i>';
+                    html += `<span>${emojiHtml}</span> ${esc(mood.mood_type.name)}`;
                 } else {
-                    html += `<i class="bi bi-chat-fill"></i> ${mood.status_text || 'Đang cảm thấy...'}`;
+                    html += `<i class="bi bi-chat-fill"></i> ${esc(mood.status_text || 'Đang cảm thấy...')}`;
                 }
                 html += `</div>`;
                 if (mood.song) {
                     html += `<div class="border-start border-light border-opacity-25 ps-2 ms-1 d-flex align-items-center gap-1" style="width:100px;">
                         <div style="overflow:hidden;white-space:nowrap;height:16px;display:flex;align-items:center;width:100%;">
                             <div style="display:flex;animation:marquee-left-anim 12s linear infinite;">
-                                <span class="text-white" style="font-size:0.8rem;padding-right:20px;">${mood.song.title}</span>
+                                <span class="text-white" style="font-size:0.8rem;padding-right:20px;">${esc(mood.song.title)}</span>
                             </div>
                         </div>
                     </div>`;

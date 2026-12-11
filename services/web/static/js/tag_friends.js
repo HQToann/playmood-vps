@@ -35,20 +35,24 @@ async function loadTagFriendList(query = '') {
             return;
         }
 
+        const esc = window.escapeHtml || (v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
+        const safeUrl = window.safeUrl || ((u, fb = '') => (!u || !/^(https?:\/\/|\/(?!\/))/i.test(String(u).trim())) ? fb : String(u).trim());
+
         listEl.innerHTML = '';
         friends.forEach(friend => {
             const isSelected = window.taggedFriends.some(f => f.id === friend.id);
-            const avatar = friend.avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(friend.display_name)}&background=random`;
+            const fallbackAvatar = `https://ui-avatars.com/api/?name=${encodeURIComponent(friend.display_name || '')}&background=random`;
+            const avatar = safeUrl(friend.avatar, fallbackAvatar);
 
             const item = document.createElement('div');
             item.className = 'tag-friend-item d-flex align-items-center gap-3 px-3 py-2 rounded-3';
             item.style.cssText = 'cursor:pointer; transition: background 0.15s;';
             item.dataset.friendId = friend.id;
             item.innerHTML = `
-                <img src="${avatar}" class="rounded-circle flex-shrink-0" width="42" height="42" style="object-fit:cover;">
+                <img src="${esc(avatar)}" class="rounded-circle flex-shrink-0" width="42" height="42" style="object-fit:cover;">
                 <div class="flex-grow-1 overflow-hidden">
-                    <div class="text-white fw-semibold text-truncate" style="font-size:0.9rem;">${friend.display_name}</div>
-                    ${friend.username ? `<div class="text-muted text-truncate" style="font-size:0.78rem;">@${friend.username}</div>` : ''}
+                    <div class="text-white fw-semibold text-truncate" style="font-size:0.9rem;">${esc(friend.display_name)}</div>
+                    ${friend.username ? `<div class="text-muted text-truncate" style="font-size:0.78rem;">@${esc(friend.username)}</div>` : ''}
                 </div>
                 <div class="tag-check-icon ${isSelected ? '' : 'd-none'}" style="width:24px;height:24px;border-radius:50%;background:#0d6efd;display:flex;align-items:center;justify-content:center;flex-shrink:0;">
                     <i class="bi bi-check2 text-white" style="font-size:0.85rem;"></i>
@@ -111,16 +115,29 @@ function updateTagSelectedChips() {
         return;
     }
 
+    const esc = window.escapeHtml || (v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
+    const safeUrl = window.safeUrl || ((u, fb = '') => (!u || !/^(https?:\/\/|\/(?!\/))/i.test(String(u).trim())) ? fb : String(u).trim());
+
     chipsEl.innerHTML = window.taggedFriends.map(f => {
-        const avatar = f.avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(f.display_name)}&background=random`;
+        const fallbackAvatar = `https://ui-avatars.com/api/?name=${encodeURIComponent(f.display_name || '')}&background=random`;
+        const avatar = safeUrl(f.avatar, fallbackAvatar);
         return `
             <div class="d-flex align-items-center gap-1 px-2 py-1 rounded-pill" style="background:rgba(13,110,253,0.18);font-size:0.78rem;">
-                <img src="${avatar}" class="rounded-circle" width="20" height="20" style="object-fit:cover;">
-                <span class="text-white">${f.display_name}</span>
-                <button type="button" onclick="window.removeTagFromChips('${f.id}')" class="btn btn-link p-0 text-danger ms-1" style="font-size:0.7rem;line-height:1;"><i class="bi bi-x"></i></button>
+                <img src="${esc(avatar)}" class="rounded-circle" width="20" height="20" style="object-fit:cover;">
+                <span class="text-white">${esc(f.display_name)}</span>
+                <button type="button" data-remove-tag-id="${esc(f.id)}" class="btn btn-link p-0 text-danger ms-1" style="font-size:0.7rem;line-height:1;"><i class="bi bi-x"></i></button>
             </div>
         `;
     }).join('');
+    if (!chipsEl.dataset.pmChipsBound) {
+        chipsEl.dataset.pmChipsBound = '1';
+        chipsEl.addEventListener('click', (e) => {
+            const btn = e.target.closest('[data-remove-tag-id]');
+            if (btn && window.removeTagFromChips) {
+                window.removeTagFromChips(btn.dataset.removeTagId);
+            }
+        });
+    }
     chipsEl.classList.remove('d-none');
 }
 
@@ -169,7 +186,8 @@ function applyTaggedFriendsToPost() {
 // Khởi tạo sự kiện khi DOM sẵn sàng
 document.addEventListener('DOMContentLoaded', () => {
     const tagModalEl = document.getElementById('postTagFriendsModal');
-    if (tagModalEl) {
+    if (tagModalEl && !tagModalEl.dataset.pmTagBound) {
+        tagModalEl.dataset.pmTagBound = '1';
         // Khi modal mở: load danh sách bạn bè + reset search input
         tagModalEl.addEventListener('shown.bs.modal', () => {
             const searchInput = document.getElementById('tagFriendSearchInput');
@@ -194,7 +212,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Nút xác nhận trong tag modal
     const confirmBtn = document.getElementById('confirmTagFriendsBtn');
-    if (confirmBtn) {
+    if (confirmBtn && !confirmBtn.dataset.pmTagBound) {
+        confirmBtn.dataset.pmTagBound = '1';
         confirmBtn.addEventListener('click', () => {
             applyTaggedFriendsToPost();
             const bsModal = bootstrap.Modal.getInstance(tagModalEl);
@@ -213,7 +232,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Nút xóa tag khỏi badge
     const removeTagBtn = document.getElementById('removeTaggedFriendsBtn');
-    if (removeTagBtn) {
+    if (removeTagBtn && !removeTagBtn.dataset.pmTagBound) {
+        removeTagBtn.dataset.pmTagBound = '1';
         removeTagBtn.addEventListener('click', () => {
             window.taggedFriends = [];
             applyTaggedFriendsToPost();
@@ -222,7 +242,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Reset khi createPostModal đóng thực sự (không phải do mở tag modal đè lên)
     const createModalEl = document.getElementById('createPostModal');
-    if (createModalEl) {
+    if (createModalEl && !createModalEl.dataset.pmTagBound) {
+        createModalEl.dataset.pmTagBound = '1';
         createModalEl.addEventListener('hidden.bs.modal', () => {
             // Không clear nếu tag modal đang mở (bootstrap chưa đóng createPostModal xong)
             const tagModal = document.getElementById('postTagFriendsModal');

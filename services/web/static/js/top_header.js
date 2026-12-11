@@ -106,14 +106,24 @@
                         });
                         suggestions = suggestions.slice(0, 4);
                         
+                        const esc = window.escapeHtml || (v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
+                        const safeUrl = window.safeUrl || ((u, fb = '') => (!u || !/^(https?:\/\/|\/(?!\/))/i.test(String(u).trim())) ? fb : String(u).trim());
+                        const escapedQ = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                        const splitRegex = q ? new RegExp(`(${escapedQ})`, 'gi') : null;
+                        const qLower = q.toLowerCase();
+
                         suggestions.forEach(text => {
-                            // Highlight phần khớp với từ khoá
-                            const escapedQ = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-                            const regex = new RegExp(`(${escapedQ})`, 'gi');
-                            const displayHTML = text.replace(regex, '<span class="fw-bold text-white">$1</span>');
+                            // Highlight phần khớp với từ khoá an toàn (escape từng mảnh trước khi ghép HTML)
+                            const displayHTML = splitRegex
+                                ? String(text).split(splitRegex).map(part =>
+                                    part.toLowerCase() === qLower
+                                        ? `<span class="fw-bold text-white">${esc(part)}</span>`
+                                        : esc(part)
+                                ).join('')
+                                : esc(text);
                             
                             html += `
-                                <div class="dropdown-item py-2 px-3 d-flex align-items-center gap-3" style="cursor: pointer; transition: background 0.2s;" onclick="window.goToPage('/search/?q=${encodeURIComponent(text)}')">
+                                <div class="dropdown-item py-2 px-3 d-flex align-items-center gap-3" style="cursor: pointer; transition: background 0.2s;" data-search-nav="/search/?q=${encodeURIComponent(text)}">
                                     <i class="bi bi-search fs-5 text-muted-custom"></i>
                                     <span style="font-size: 1rem; color: var(--text-secondary);">${displayHTML}</span>
                                 </div>
@@ -124,13 +134,14 @@
                             items.forEach(item => {
                                 if (item.result_type === 'artist' || item.result_type === 'user') {
                                     // Đây là nghệ sĩ hoặc người dùng
-                                    const avatar = item.avatar || (item.user && item.user.avatar) || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=200&q=80';
+                                    const fallbackAvatar = 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=200&q=80';
+                                    const avatar = safeUrl(item.avatar || (item.user && item.user.avatar), fallbackAvatar);
                                     const name = item.stage_name || item.display_name || item.username || 'Người dùng';
                                     // D7: dùng result_type thay duck-typing
                                     const isArtist = item.result_type === 'artist' || item.role === 'artist';
                                     const subtitle = isArtist ? 'Nghệ sĩ' : 'Người dùng';
-                                    const profileLink = item.user ? `/profile/${item.user.id}` : `/profile/${item.id}`;
                                     const userId = item.user ? item.user.id : item.id;
+                                    const profileLink = `/profile/${encodeURIComponent(userId)}`;
                                     
                                     let followBtnClass = "btn-outline-light";
                                     let followBtnText = "Theo dõi";
@@ -143,77 +154,80 @@
                                     }
                                     
                                     html += `
-                                        <div class="dropdown-item py-2 px-3 d-flex align-items-center justify-content-between" style="cursor: pointer; transition: background 0.2s;" onclick="window.goToPage('${profileLink}')">
+                                        <div class="dropdown-item py-2 px-3 d-flex align-items-center justify-content-between" style="cursor: pointer; transition: background 0.2s;" data-search-nav="${esc(profileLink)}">
                                             <div class="d-flex align-items-center gap-3">
                                                 <div style="position: relative; width: 48px; height: 48px;">
-                                                    <img src="${avatar}" alt="Avatar" style="width: 100%; height: 100%; border-radius: 50%; object-fit: cover;">
+                                                    <img src="${esc(avatar)}" alt="Avatar" style="width: 100%; height: 100%; border-radius: 50%; object-fit: cover;">
                                                 </div>
                                                 <div>
-                                                    <div style="font-size: 1rem; font-weight: 600; color: white;">${name}</div>
-                                                    <div style="font-size: 0.85rem; color: var(--text-secondary);">${subtitle}</div>
+                                                    <div style="font-size: 1rem; font-weight: 600; color: white;">${esc(name)}</div>
+                                                    <div style="font-size: 0.85rem; color: var(--text-secondary);">${esc(subtitle)}</div>
                                                 </div>
                                             </div>
-                                            <button class="btn ${followBtnClass} rounded-pill btn-sm fw-bold px-3 py-1" onclick="event.stopPropagation(); window.toggleFollowUser('${userId}', this);" style="font-size: 0.8rem; border-color: rgba(255,255,255,0.3);">
-                                                ${followBtnText}
+                                            <button type="button" class="btn ${followBtnClass} rounded-pill btn-sm fw-bold px-3 py-1" data-search-action="follow" data-user-id="${esc(userId)}" style="font-size: 0.8rem; border-color: rgba(255,255,255,0.3);">
+                                                ${esc(followBtnText)}
                                             </button>
                                         </div>
                                     `;
                                 } else if (item.result_type === 'album') {
                                     // Đây là album
-                                    const img = item.cover_image || 'https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=100&q=80';
-                                    const artist = item.artist ? (item.artist.display_name || item.artist.username) : 'Nghệ sĩ';
+                                    const fallbackCover = 'https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=100&q=80';
+                                    const img = safeUrl(item.cover_image, fallbackCover);
+                                    const artist = item.artist ? (item.artist.display_name || item.artist.username || 'Nghệ sĩ') : 'Nghệ sĩ';
                                     html += `
-                                        <div class="dropdown-item py-2 px-3 d-flex align-items-center justify-content-between" style="cursor: pointer; transition: background 0.2s;" onclick="window.goToPage('/album/detail/?id=${item.id}')">
+                                        <div class="dropdown-item py-2 px-3 d-flex align-items-center justify-content-between" style="cursor: pointer; transition: background 0.2s;" data-search-nav="/album/detail/?id=${encodeURIComponent(item.id)}">
                                             <div class="d-flex align-items-center gap-3">
                                                 <div style="position: relative; width: 48px; height: 48px;">
-                                                    <img src="${img}" alt="cover" style="width: 100%; height: 100%; border-radius: 4px; object-fit: cover;">
+                                                    <img src="${esc(img)}" alt="cover" style="width: 100%; height: 100%; border-radius: 4px; object-fit: cover;">
                                                 </div>
                                                 <div>
-                                                    <div style="font-size: 1rem; font-weight: 600; color: white;">${item.title}</div>
-                                                    <div style="font-size: 0.85rem; color: var(--text-secondary);">Album • ${artist}</div>
+                                                    <div style="font-size: 1rem; font-weight: 600; color: white;">${esc(item.title)}</div>
+                                                    <div style="font-size: 0.85rem; color: var(--text-secondary);">Album • ${esc(artist)}</div>
                                                 </div>
                                             </div>
-                                            <button class="btn btn-link text-white p-0 text-decoration-none" onclick="event.stopPropagation(); if(window.playAlbum) { window.playAlbum('${item.id}', '${item.title.replace(/'/g, "\\'")}'); }" style="font-size: 1.5rem;">
+                                            <button type="button" class="btn btn-link text-white p-0 text-decoration-none" data-search-action="play-album" data-item-id="${esc(item.id)}" data-title="${esc(item.title)}" style="font-size: 1.5rem;">
                                                 <i class="bi bi-play-circle"></i>
                                             </button>
                                         </div>
                                     `;
                                 } else if (item.result_type === 'playlist') {
                                     // Đây là playlist
-                                    const img = item.cover_image || 'https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=100&q=80';
-                                    const owner = item.owner ? (item.owner.display_name || item.owner.username) : 'Người dùng';
+                                    const fallbackCover = 'https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=100&q=80';
+                                    const img = safeUrl(item.cover_image, fallbackCover);
+                                    const owner = item.owner ? (item.owner.display_name || item.owner.username || 'Người dùng') : 'Người dùng';
                                     html += `
-                                        <div class="dropdown-item py-2 px-3 d-flex align-items-center justify-content-between" style="cursor: pointer; transition: background 0.2s;" onclick="window.goToPage('/playlist/detail/?id=${item.id}')">
+                                        <div class="dropdown-item py-2 px-3 d-flex align-items-center justify-content-between" style="cursor: pointer; transition: background 0.2s;" data-search-nav="/playlist/detail/?id=${encodeURIComponent(item.id)}">
                                             <div class="d-flex align-items-center gap-3">
                                                 <div style="position: relative; width: 48px; height: 48px;">
-                                                    <img src="${img}" alt="cover" style="width: 100%; height: 100%; border-radius: 4px; object-fit: cover;">
+                                                    <img src="${esc(img)}" alt="cover" style="width: 100%; height: 100%; border-radius: 4px; object-fit: cover;">
                                                 </div>
                                                 <div>
-                                                    <div style="font-size: 1rem; font-weight: 600; color: white;">${item.title}</div>
-                                                    <div style="font-size: 0.85rem; color: var(--text-secondary);">Playlist • ${owner}</div>
+                                                    <div style="font-size: 1rem; font-weight: 600; color: white;">${esc(item.title)}</div>
+                                                    <div style="font-size: 0.85rem; color: var(--text-secondary);">Playlist • ${esc(owner)}</div>
                                                 </div>
                                             </div>
-                                            <button class="btn btn-link text-muted-custom p-0 text-decoration-none" onclick="event.stopPropagation(); if(window.playPlaylist) window.playPlaylist('${item.id}', event, '${item.title.replace(/'/g, `\\'`)}');" style="font-size: 1.5rem;" title="Phát playlist">
+                                            <button type="button" class="btn btn-link text-muted-custom p-0 text-decoration-none" data-search-action="play-playlist" data-item-id="${esc(item.id)}" data-title="${esc(item.title)}" style="font-size: 1.5rem;" title="Phát playlist">
                                                 <i class="bi bi-play-circle"></i>
                                             </button>
                                         </div>
                                     `;
                                 } else {
                                     // Đây là bài hát (Song)
-                                    const img = item.cover_image || 'https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=100&q=80';
-                                    const artist = item.artist ? item.artist.display_name : 'Nghệ sĩ';
+                                    const fallbackCover = 'https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=100&q=80';
+                                    const img = safeUrl(item.cover_image, fallbackCover);
+                                    const artist = item.artist ? (item.artist.display_name || item.artist.username || 'Nghệ sĩ') : 'Nghệ sĩ';
                                     html += `
-                                        <div class="dropdown-item py-2 px-3 d-flex align-items-center justify-content-between" style="cursor: pointer; transition: background 0.2s;" onclick="window.goToPage('/song/?id=${item.id}')">
+                                        <div class="dropdown-item py-2 px-3 d-flex align-items-center justify-content-between" style="cursor: pointer; transition: background 0.2s;" data-search-nav="/song/?id=${encodeURIComponent(item.id)}">
                                             <div class="d-flex align-items-center gap-3">
                                                 <div style="position: relative; width: 48px; height: 48px;">
-                                                    <img src="${img}" alt="cover" style="width: 100%; height: 100%; border-radius: 4px; object-fit: cover;">
+                                                    <img src="${esc(img)}" alt="cover" style="width: 100%; height: 100%; border-radius: 4px; object-fit: cover;">
                                                 </div>
                                                 <div>
-                                                    <div style="font-size: 1rem; font-weight: 600; color: white;">${item.title}</div>
-                                                    <div style="font-size: 0.85rem; color: var(--text-secondary);">${artist}</div>
+                                                    <div style="font-size: 1rem; font-weight: 600; color: white;">${esc(item.title)}</div>
+                                                    <div style="font-size: 0.85rem; color: var(--text-secondary);">${esc(artist)}</div>
                                                 </div>
                                             </div>
-                                            <button class="btn btn-link text-muted-custom p-0 text-decoration-none" onclick="event.stopPropagation(); window.addToQueue('${item.id}', '${item.title.replace(/'/g, `\\'`)}', '${artist.replace(/'/g, `\\'`)}', '${img}', 'Từ tìm kiếm', true); window.showToast('Đã thêm &quot;' + '${item.title.replace(/'/g, `\\'`)}' + '&quot; vào danh sách chờ', 'success');" style="font-size: 1.5rem;" title="Thêm vào danh sách phát">
+                                            <button type="button" class="btn btn-link text-muted-custom p-0 text-decoration-none" data-search-action="add-queue" data-item-id="${esc(item.id)}" data-title="${esc(item.title)}" data-artist="${esc(artist)}" data-img="${esc(img)}" style="font-size: 1.5rem;" title="Thêm vào danh sách phát">
                                                 <i class="bi bi-plus-circle"></i>
                                             </button>
                                         </div>
@@ -225,10 +239,38 @@
                             html += `
                                 <div class="p-3 pb-2">
                                     <a href="/search/?q=${encodeURIComponent(q)}" class="btn btn-outline-light rounded-pill px-3 py-1" style="font-size: 0.9rem; font-weight: 600; border-color: rgba(255,255,255,0.2);">
-                                        Xem tất cả kết quả về "${q}"
+                                        Xem tất cả kết quả về "${esc(q)}"
                                     </a>
                                 </div>
                             `;
+                            if (!searchResults.dataset.pmHeaderSearchDelegated) {
+                                searchResults.dataset.pmHeaderSearchDelegated = '1';
+                                searchResults.addEventListener('click', (e) => {
+                                    const actionBtn = e.target.closest('[data-search-action]');
+                                    if (actionBtn) {
+                                        e.stopPropagation();
+                                        const act = actionBtn.dataset.searchAction;
+                                        if (act === 'follow') {
+                                            if (window.toggleFollowUser) window.toggleFollowUser(actionBtn.dataset.userId, actionBtn);
+                                        } else if (act === 'play-album') {
+                                            if (window.playAlbum) window.playAlbum(actionBtn.dataset.itemId, actionBtn.dataset.title);
+                                        } else if (act === 'play-playlist') {
+                                            if (window.playPlaylist) window.playPlaylist(actionBtn.dataset.itemId, e, actionBtn.dataset.title);
+                                        } else if (act === 'add-queue') {
+                                            if (window.addToQueue) window.addToQueue(actionBtn.dataset.itemId, actionBtn.dataset.title, actionBtn.dataset.artist, actionBtn.dataset.img, 'Từ tìm kiếm', true);
+                                            if (window.showToast) window.showToast('Đã thêm "' + (actionBtn.dataset.title || '') + '" vào danh sách chờ', 'success');
+                                        }
+                                        return;
+                                    }
+                                    if (e.target.closest('a[href]')) return;
+                                    const navEl = e.target.closest('[data-search-nav]');
+                                    if (navEl) {
+                                        const targetUrl = navEl.dataset.searchNav;
+                                        if (window.goToPage) window.goToPage(targetUrl);
+                                        else window.location.href = targetUrl;
+                                    }
+                                });
+                            }
                             searchResults.innerHTML = html;
                             searchResults.style.display = 'block';
                         } else {

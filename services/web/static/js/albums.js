@@ -256,7 +256,7 @@ async function playAlbum(albumId, albumTitle = 'Album') {
                 localStorage.setItem('pm_queue', JSON.stringify(window._songQueue));
             }
 
-            window.playSong(firstSongId);
+            window.playSong(firstSongId, null, false, true);
             
             // Append rest to queue
             let rest = songs.slice(1);

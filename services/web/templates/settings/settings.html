@@ -360,26 +360,67 @@
             return '';
         }
 
+        function _esc(val) {
+            if (window.escapeHtml) return window.escapeHtml(val);
+            if (val === null || val === undefined) return '';
+            return String(val).replace(/[&<>"']/g, function(c) {
+                return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+            });
+        }
+
+        function _safeUrl(url, fallback) {
+            if (window.safeUrl) return window.safeUrl(url, fallback);
+            if (!url) return fallback;
+            const s = String(url).trim();
+            return /^(https?:\/\/|\/(?!\/))/i.test(s) ? s : fallback;
+        }
+
+        function _unblockBtnHtml(userId) {
+            return `<button type="button" class="btn btn-sm btn-outline-white rounded-pill px-3"
+                style="border-color:#fff;color:#fff;"
+                data-block-action="unblock" data-user-id="${_esc(userId)}">Bỏ chặn</button>`;
+        }
+
+        function _bindContainerDelegation(container) {
+            if (!container || container.dataset.pmBlockedDelegated) return;
+            container.dataset.pmBlockedDelegated = '1';
+            container.addEventListener('click', function(e) {
+                const btn = e.target.closest('[data-block-action]');
+                if (!btn) return;
+                e.preventDefault();
+                const action = btn.dataset.blockAction;
+                const userId = btn.dataset.userId || '';
+                if (action === 'unblock') {
+                    _doUnblockBtn(btn, userId);
+                } else if (action === 'confirm-unblock') {
+                    _confirmUnblockAction(userId);
+                } else if (action === 'cancel-unblock') {
+                    _cancelUnblockAction(userId);
+                }
+            });
+        }
+
         function _renderBlockedList(users) {
             const container = document.getElementById('blockedUsersListContainer');
             if (!container) return;
+            _bindContainerDelegation(container);
             if (!users || users.length === 0) {
                 container.innerHTML = '<div class="text-center py-4 text-secondary">Bạn chưa chặn ai.</div>';
                 return;
             }
+            const fallbackAvatar = 'https://images.unsplash.com/photo-1527980965255-d3b416303d12?ixlib=rb-4.0.3&auto=format&fit=crop&w=100&q=80';
             container.innerHTML = users.map(function(user) {
-                const avatar = user.avatar || 'https://images.unsplash.com/photo-1527980965255-d3b416303d12?ixlib=rb-4.0.3&auto=format&fit=crop&w=100&q=80';
-                return `<div class="d-flex align-items-center justify-content-between mb-3 pb-3 border-bottom border-secondary border-opacity-25" id="blocked-user-${user.id}">
+                const avatar = _safeUrl(user.avatar, fallbackAvatar);
+                const safeId = _esc(user.id);
+                return `<div class="d-flex align-items-center justify-content-between mb-3 pb-3 border-bottom border-secondary border-opacity-25" id="blocked-user-${safeId}">
                     <div class="d-flex align-items-center gap-3">
-                        <img src="${avatar}" alt="User" class="rounded-circle" style="width:45px;height:45px;object-fit:cover;">
+                        <img src="${_esc(avatar)}" alt="User" class="rounded-circle" style="width:45px;height:45px;object-fit:cover;">
                         <div>
-                            <h6 class="mb-0 fw-bold">${user.display_name || user.username}</h6>
-                            <small class="text-secondary">@${user.username}</small>
+                            <h6 class="mb-0 fw-bold">${_esc(user.display_name || user.username)}</h6>
+                            <small class="text-secondary">@${_esc(user.username)}</small>
                         </div>
                     </div>
-                    <button class="btn btn-sm btn-outline-white rounded-pill px-3"
-                        style="border-color:#fff;color:#fff;"
-                        onclick="window._doUnblock(event,'${user.id}')">Bỏ chặn</button>
+                    ${_unblockBtnHtml(user.id)}
                 </div>`;
             }).join('');
         }
@@ -388,6 +429,8 @@
         document.addEventListener('show.bs.modal', function(e) {
             if (e.target.id !== 'blockedUsersModal') return;
             const container = document.getElementById('blockedUsersListContainer');
+            if (!container) return;
+            _bindContainerDelegation(container);
             container.innerHTML = '<div class="text-center py-4"><div class="spinner-border text-secondary" role="status"></div></div>';
             fetch('/api/v1/accounts/me/blocks/')
                 .then(function(r) { return r.json(); })
@@ -404,35 +447,32 @@
                 });
         });
 
-        // Hàm bỏ chặn - không dùng confirm() nữa, dùng inline confirm
-        window._doUnblock = async function(event, userId) {
-            event.preventDefault();
-            const btn = event.currentTarget;
+        // Hàm bỏ chặn - dùng inline confirm với data-* delegation
+        function _doUnblockBtn(btn, userId) {
+            const safeId = _esc(userId);
             const row = document.getElementById('blocked-user-' + userId);
-            if (!row) return;
+            if (!row || !btn) return;
 
-            // Thay nút thành thanh xác nhận inline
             btn.outerHTML = `
-                <div class="d-flex gap-2 align-items-center" id="confirm-unblock-${userId}">
+                <div class="d-flex gap-2 align-items-center" id="confirm-unblock-${safeId}">
                     <small class="text-white">Bỏ chặn?</small>
-                    <button class="btn btn-sm fw-bold rounded-pill px-3 py-0"
+                    <button type="button" class="btn btn-sm fw-bold rounded-pill px-3 py-0"
                         style="background-color:#8CE1B2;color:#1a1a1a;border:none;"
-                        onclick="window._confirmUnblock(event,'${userId}')">Có</button>
-                    <button class="btn btn-sm rounded-pill px-3 py-0"
+                        data-block-action="confirm-unblock" data-user-id="${safeId}">Có</button>
+                    <button type="button" class="btn btn-sm rounded-pill px-3 py-0"
                         style="border:1px solid rgba(255,255,255,0.4);color:#fff;background:transparent;"
-                        onclick="window._cancelUnblock(event,'${userId}')">Không</button>
+                        data-block-action="cancel-unblock" data-user-id="${safeId}">Không</button>
                 </div>`;
-        };
+        }
 
-        window._confirmUnblock = async function(event, userId) {
-            event.preventDefault();
+        async function _confirmUnblockAction(userId) {
             const confirmDiv = document.getElementById('confirm-unblock-' + userId);
             if (confirmDiv) {
                 confirmDiv.innerHTML = '<span class="spinner-border spinner-border-sm text-light"></span>';
             }
             try {
                 const csrf = _getCSRF();
-                const res = await fetch('/api/v1/accounts/users/' + userId + '/block/', {
+                const res = await fetch('/api/v1/accounts/users/' + encodeURIComponent(userId) + '/block/', {
                     method: 'POST',
                     headers: { 'X-CSRFToken': csrf, 'Content-Type': 'application/json' }
                 });
@@ -449,23 +489,21 @@
                     const msg = (data.error && data.error.message) || 'Lỗi khi bỏ chặn.';
                     if (window.showToast) window.showToast(msg, false);
                     else alert(msg);
-                    // Khôi phục nút
-                    if (confirmDiv) confirmDiv.outerHTML = `<button class="btn btn-sm rounded-pill px-3" style="border:1px solid #fff;color:#fff;" onclick="window._doUnblock(event,'${userId}')">Bỏ chặn</button>`;
+                    if (confirmDiv) confirmDiv.outerHTML = _unblockBtnHtml(userId);
                 }
             } catch(e) {
                 console.error('[_confirmUnblock] Exception:', e);
                 alert('Lỗi kết nối: ' + e.message);
-                if (confirmDiv) confirmDiv.outerHTML = `<button class="btn btn-sm btn-outline-light rounded-pill px-3" onclick="window._doUnblock(event,'${userId}')">Bỏ chặn</button>`;
+                if (confirmDiv) confirmDiv.outerHTML = _unblockBtnHtml(userId);
             }
-        };
+        }
 
-        window._cancelUnblock = function(event, userId) {
-            event.preventDefault();
+        function _cancelUnblockAction(userId) {
             const confirmDiv = document.getElementById('confirm-unblock-' + userId);
             if (confirmDiv) {
-                confirmDiv.outerHTML = `<button class="btn btn-sm rounded-pill px-3" style="border:1px solid #fff;color:#fff;" onclick="window._doUnblock(event,'${userId}')">Bỏ chặn</button>`;
+                confirmDiv.outerHTML = _unblockBtnHtml(userId);
             }
-        };
+        }
     })();
     </script>
 

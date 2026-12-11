@@ -413,6 +413,13 @@ window.showToast = function(msg, isSuccess = true, title = '') {
     toastElem.appendChild(flexWrap);
 
     toastContainer.appendChild(toastElem);
+    if (typeof bootstrap === 'undefined' || !bootstrap.Toast) {
+        toastElem.classList.add('show');
+        closeBtn.addEventListener('click', () => toastElem.remove());
+        setTimeout(() => toastElem.remove(), 3000);
+        return;
+    }
+
     const toast = new bootstrap.Toast(toastElem, { delay: 3000 });
 
     toastElem.addEventListener('hidden.bs.toast', () => {
@@ -420,6 +427,24 @@ window.showToast = function(msg, isSuccess = true, title = '') {
     });
 
     toast.show();
+};
+
+// Escape HTML & sanitize URL dùng chung cho mọi template JS chống Stored XSS
+window.escapeHtml = function(val) {
+    if (val === null || val === undefined) return '';
+    return String(val)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+};
+
+window.safeUrl = function(url, fallback = '') {
+    if (!url) return fallback;
+    const s = String(url).trim();
+    if (/^(https?:\/\/|\/(?!\/))/i.test(s)) return s;
+    return fallback;
 };
 
 // Global Time Ago Formatter
@@ -556,7 +581,7 @@ window.playAlbum = async function(albumId, albumTitle = 'Album') {
                 localStorage.setItem('pm_queue', JSON.stringify(window._songQueue));
             }
 
-            window.playSong(firstSongId);
+            window.playSong(firstSongId, null, false, true);
             
             // Append rest to queue
             let rest = songs.slice(1);

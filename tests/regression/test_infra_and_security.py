@@ -123,6 +123,39 @@ class InfraAndSecurityRegressionTests(unittest.TestCase):
         artist_profile = (web_dir / "templates" / "profile" / "artist_profile.html").read_text(encoding="utf-8")
         self.assertEqual(artist_profile.count("js/main.js"), 1)
 
+        # Đợt 1 checks
+        search_results = (web_dir / "templates" / "search" / "search_results.html").read_text(encoding="utf-8")
+        self.assertIn("js/main.js", search_results)
+        self.assertLess(search_results.index("js/main.js"), search_results.index("js/search.js"))
+
+        player_bar = (web_dir / "templates" / "includes" / "player_bar.html").read_text(encoding="utf-8")
+        self.assertIn("js/custom_select.js", player_bar)
+        for artist_tpl in ("artist_upload.html", "artist_manage_songs.html"):
+            content = (web_dir / "templates" / "profile" / artist_tpl).read_text(encoding="utf-8")
+            self.assertNotIn("js/custom_select.js", content)
+
+        self.assertIn("window.__pmExecutingPageScript=true", router_js)
+        self.assertIn("e.metaKey || e.ctrlKey || e.shiftKey || e.altKey", router_js)
+        self.assertIn('link[data-pm-page-css="1"]', router_js)
+
+        self.assertIn("forceRestart = false", player_js)
+        self.assertIn("window.playSong(songs[0].id, null, false, true)", player_js)
+        self.assertIn("window.escapeHtml = function", main_js)
+        self.assertIn("window.playSong(firstSongId, null, false, true)", main_js)
+
+        feeling_js = (web_dir / "static" / "js" / "feeling.js").read_text(encoding="utf-8")
+        self.assertIn("pmFeelingBound", feeling_js)
+        tag_friends_js = (web_dir / "static" / "js" / "tag_friends.js").read_text(encoding="utf-8")
+        self.assertIn("pmTagBound", tag_friends_js)
+
+        top_header_js = (web_dir / "static" / "js" / "top_header.js").read_text(encoding="utf-8")
+        self.assertIn("data-search-nav", top_header_js)
+        self.assertIn("data-search-action", top_header_js)
+
+        friend_activity_js = (web_dir / "static" / "js" / "friend_activity.js").read_text(encoding="utf-8")
+        self.assertNotIn('onclick="if(window.openChat)', friend_activity_js)
+        self.assertIn("data-friend-name", friend_activity_js)
+
 
 if __name__ == "__main__":
     unittest.main()

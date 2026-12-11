@@ -115,6 +115,54 @@ function renderFilteredResults() {
     }
 }
 
+function _pmEscapeHtml(val) {
+    if (window.escapeHtml) return window.escapeHtml(val);
+    if (val === null || val === undefined) return '';
+    return String(val).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function _pmSafeUrl(url, fallback = '') {
+    if (window.safeUrl) return window.safeUrl(url, fallback);
+    if (!url) return fallback;
+    const s = String(url).trim();
+    return /^(https?:\/\/|\/(?!\/))/i.test(s) ? s : fallback;
+}
+
+function _bindSearchResultContainer(container) {
+    if (!container || container.dataset.pmSearchDelegated) return;
+    container.dataset.pmSearchDelegated = '1';
+    container.addEventListener('click', (e) => {
+        const actionBtn = e.target.closest('[data-search-action]');
+        if (actionBtn) {
+            e.stopPropagation();
+            const act = actionBtn.dataset.searchAction;
+            if (act === 'follow') {
+                if (window.toggleFollowUser) window.toggleFollowUser(actionBtn.dataset.userId, actionBtn);
+            } else if (act === 'play-album') {
+                if (window.playAlbum) window.playAlbum(actionBtn.dataset.itemId, actionBtn.dataset.title);
+            } else if (act === 'play-playlist') {
+                if (window.playPlaylist) window.playPlaylist(actionBtn.dataset.itemId, e, actionBtn.dataset.title);
+            } else if (act === 'add-queue') {
+                if (window.addToQueue) window.addToQueue(actionBtn.dataset.itemId, actionBtn.dataset.title, actionBtn.dataset.artist, actionBtn.dataset.img, null, true);
+                if (window.showToast) window.showToast('Đã thêm "' + (actionBtn.dataset.title || '') + '" vào danh sách chờ', 'success');
+            } else if (act === 'go') {
+                const u = actionBtn.dataset.navUrl;
+                if (u) {
+                    if (window.goToPage) window.goToPage(u);
+                    else window.location.href = u;
+                }
+            }
+            return;
+        }
+        const navCard = e.target.closest('[data-nav-url]');
+        if (navCard) {
+            const targetUrl = navCard.dataset.navUrl;
+            if (window.goToPage) window.goToPage(targetUrl);
+            else window.location.href = targetUrl;
+        }
+    });
+}
+
 function renderTopResult(songs, uniqueUsers, playlists, albums = []) {
     let topItem = null;
     let topType = '';
@@ -133,17 +181,22 @@ function renderTopResult(songs, uniqueUsers, playlists, albums = []) {
         topType = 'playlist';
     }
 
+    const topContainer = document.getElementById('topResultContainer');
+    if (!topContainer) return;
+    _bindSearchResultContainer(topContainer);
+
     if (topItem) {
         let topHtml = '';
         if (topType === 'artist') {
-            const avatar = topItem.avatar || (topItem.user && topItem.user.avatar) || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=200&q=80';
+            const fallbackAvatar = 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=200&q=80';
+            const avatar = _pmSafeUrl(topItem.avatar || (topItem.user && topItem.user.avatar), fallbackAvatar);
             const name = topItem.display_name || topItem.username || 'Người dùng';
             // D7: Dùng result_type từ backend thay vì duck-typing stage_name
             const isArtist = topItem.result_type === 'artist' || topItem.role === 'artist';
             const subtitle = isArtist ? 'Nghệ sĩ' : 'Người dùng';
 
-            const profileLink = topItem.user ? `/profile/${topItem.user.id}` : `/profile/${topItem.id}`;
             const userId = topItem.user ? topItem.user.id : topItem.id;
+            const profileLink = `/profile/${encodeURIComponent(userId)}`;
             
             let followBtnClass = "btn-outline-light text-white";
             let followBtnText = "Theo dõi";
@@ -156,74 +209,80 @@ function renderTopResult(songs, uniqueUsers, playlists, albums = []) {
             }
             
             topHtml = `
-                <div class="top-result-card p-4 rounded-4 position-relative" style="background-color: var(--bg-card); cursor: pointer; transition: background 0.3s;" onclick="window.goToPage('${profileLink}')">
-                    <img src="${avatar}" alt="Avatar" class="rounded-circle mb-3 shadow" style="width: 100px; height: 100px; object-fit: cover;">
-                    <h2 class="fw-bold text-white mb-2" style="font-size: 2rem; letter-spacing: -0.5px;">${name}</h2>
+                <div class="top-result-card p-4 rounded-4 position-relative" style="background-color: var(--bg-card); cursor: pointer; transition: background 0.3s;" data-nav-url="${_pmEscapeHtml(profileLink)}">
+                    <img src="${_pmEscapeHtml(avatar)}" alt="Avatar" class="rounded-circle mb-3 shadow" style="width: 100px; height: 100px; object-fit: cover;">
+                    <h2 class="fw-bold text-white mb-2" style="font-size: 2rem; letter-spacing: -0.5px;">${_pmEscapeHtml(name)}</h2>
                     <div class="d-flex align-items-center gap-2">
-                        <span class="badge rounded-pill text-black" style="background-color: rgba(255,255,255,0.8); font-weight: 600;">${subtitle}</span>
+                        <span class="badge rounded-pill text-black" style="background-color: rgba(255,255,255,0.8); font-weight: 600;">${_pmEscapeHtml(subtitle)}</span>
                     </div>
                     
-                    <button class="btn ${followBtnClass} rounded-pill fw-bold position-absolute px-4 py-2" style="bottom: 24px; right: 24px;" onclick="event.stopPropagation(); window.toggleFollowUser('${userId}', this);">
-                        ${followBtnText}
+                    <button type="button" class="btn ${followBtnClass} rounded-pill fw-bold position-absolute px-4 py-2" style="bottom: 24px; right: 24px;" data-search-action="follow" data-user-id="${_pmEscapeHtml(userId)}">
+                        ${_pmEscapeHtml(followBtnText)}
                     </button>
                 </div>
             `;
         } else if (topType === 'song') {
-            const img = topItem.cover_image || 'https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=300&q=80';
-            const artistName = topItem.artist ? topItem.artist.display_name : 'Nghệ sĩ';
+            const fallbackCover = 'https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=300&q=80';
+            const img = _pmSafeUrl(topItem.cover_image, fallbackCover);
+            const artistName = topItem.artist ? (topItem.artist.display_name || topItem.artist.username || 'Nghệ sĩ') : 'Nghệ sĩ';
+            const songUrl = `/song/?id=${encodeURIComponent(topItem.id)}`;
             topHtml = `
-                <div class="top-result-card p-4 rounded-4 position-relative" style="background-color: var(--bg-card); cursor: pointer; transition: background 0.3s;" onclick="window.goToPage('/song/?id=${topItem.id}')">
-                    <img src="${img}" alt="Cover" class="rounded-2 mb-3 shadow" style="width: 100px; height: 100px; object-fit: cover;">
-                    <h2 class="fw-bold text-white mb-2" style="font-size: 2rem; letter-spacing: -0.5px;">${topItem.title}</h2>
+                <div class="top-result-card p-4 rounded-4 position-relative" style="background-color: var(--bg-card); cursor: pointer; transition: background 0.3s;" data-nav-url="${_pmEscapeHtml(songUrl)}">
+                    <img src="${_pmEscapeHtml(img)}" alt="Cover" class="rounded-2 mb-3 shadow" style="width: 100px; height: 100px; object-fit: cover;">
+                    <h2 class="fw-bold text-white mb-2" style="font-size: 2rem; letter-spacing: -0.5px;">${_pmEscapeHtml(topItem.title)}</h2>
                     <div class="d-flex align-items-center gap-2">
-                        <span class="text-muted-custom fw-semibold">${artistName}</span>
+                        <span class="text-muted-custom fw-semibold">${_pmEscapeHtml(artistName)}</span>
                     </div>
                     
-                    <button class="btn-play-circle position-absolute" style="bottom: 24px; right: 24px;" onclick="event.stopPropagation(); window.goToPage('/song/?id=${topItem.id}')">
+                    <button type="button" class="btn-play-circle position-absolute" style="bottom: 24px; right: 24px;" data-search-action="go" data-nav-url="${_pmEscapeHtml(songUrl)}">
                         <i class="bi bi-play-fill fs-3" style="margin-left: 3px;"></i>
                     </button>
                 </div>
             `;
         } else if (topType === 'album') {
-            const img = topItem.cover_image || 'https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=300&q=80';
-            const artistName = topItem.artist ? (topItem.artist.display_name || topItem.artist.username) : 'Nghệ sĩ';
+            const fallbackCover = 'https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=300&q=80';
+            const img = _pmSafeUrl(topItem.cover_image, fallbackCover);
+            const artistName = topItem.artist ? (topItem.artist.display_name || topItem.artist.username || 'Nghệ sĩ') : 'Nghệ sĩ';
+            const albumUrl = `/album/detail/?id=${encodeURIComponent(topItem.id)}`;
             topHtml = `
-                <div class="top-result-card p-4 rounded-4 position-relative" style="background-color: var(--bg-card); cursor: pointer; transition: background 0.3s;" onclick="window.goToPage('/album/detail/?id=${topItem.id}')">
-                    <img src="${img}" alt="Cover" class="rounded-2 mb-3 shadow" style="width: 100px; height: 100px; object-fit: cover;">
-                    <h2 class="fw-bold text-white mb-2" style="font-size: 2rem; letter-spacing: -0.5px;">${topItem.title}</h2>
+                <div class="top-result-card p-4 rounded-4 position-relative" style="background-color: var(--bg-card); cursor: pointer; transition: background 0.3s;" data-nav-url="${_pmEscapeHtml(albumUrl)}">
+                    <img src="${_pmEscapeHtml(img)}" alt="Cover" class="rounded-2 mb-3 shadow" style="width: 100px; height: 100px; object-fit: cover;">
+                    <h2 class="fw-bold text-white mb-2" style="font-size: 2rem; letter-spacing: -0.5px;">${_pmEscapeHtml(topItem.title)}</h2>
                     <div class="d-flex align-items-center gap-2">
                         <span class="badge rounded-pill text-black" style="background-color: rgba(255,255,255,0.8); font-weight: 600;">Album</span>
-                        <span class="text-muted-custom fw-semibold">${artistName}</span>
+                        <span class="text-muted-custom fw-semibold">${_pmEscapeHtml(artistName)}</span>
                     </div>
                     
-                    <button class="btn-play-circle position-absolute" style="bottom: 24px; right: 24px;" onclick="event.stopPropagation(); if(window.playAlbum) { window.playAlbum('${topItem.id}', '${topItem.title.replace(/'/g, "\\'")}'); }">
+                    <button type="button" class="btn-play-circle position-absolute" style="bottom: 24px; right: 24px;" data-search-action="play-album" data-item-id="${_pmEscapeHtml(topItem.id)}" data-title="${_pmEscapeHtml(topItem.title)}">
                         <i class="bi bi-play-fill fs-3" style="margin-left: 3px;"></i>
                     </button>
                 </div>
             `;
         } else if (topType === 'playlist') {
-            const img = topItem.cover_image || 'https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=300&q=80';
-            const ownerName = topItem.owner ? (topItem.owner.display_name || topItem.owner.username) : 'Người dùng';
+            const fallbackCover = 'https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=300&q=80';
+            const img = _pmSafeUrl(topItem.cover_image, fallbackCover);
+            const ownerName = topItem.owner ? (topItem.owner.display_name || topItem.owner.username || 'Người dùng') : 'Người dùng';
+            const playlistUrl = `/playlist/detail/?id=${encodeURIComponent(topItem.id)}`;
             topHtml = `
-                <div class="top-result-card p-4 rounded-4 position-relative" style="background-color: var(--bg-card); cursor: pointer; transition: background 0.3s;" onclick="window.goToPage ? window.goToPage('/playlist/detail/?id=${topItem.id}') : window.location.href='/playlist/detail/?id=${topItem.id}'">
-                    <img src="${img}" alt="Cover" class="rounded-2 mb-3 shadow" style="width: 100px; height: 100px; object-fit: cover;">
-                    <h2 class="fw-bold text-white mb-2" style="font-size: 2rem; letter-spacing: -0.5px;">${topItem.title}</h2>
+                <div class="top-result-card p-4 rounded-4 position-relative" style="background-color: var(--bg-card); cursor: pointer; transition: background 0.3s;" data-nav-url="${_pmEscapeHtml(playlistUrl)}">
+                    <img src="${_pmEscapeHtml(img)}" alt="Cover" class="rounded-2 mb-3 shadow" style="width: 100px; height: 100px; object-fit: cover;">
+                    <h2 class="fw-bold text-white mb-2" style="font-size: 2rem; letter-spacing: -0.5px;">${_pmEscapeHtml(topItem.title)}</h2>
                     <div class="d-flex align-items-center gap-2">
                         <span class="badge rounded-pill text-black" style="background-color: rgba(255,255,255,0.8); font-weight: 600;">Playlist</span>
-                        <span class="text-muted-custom fw-semibold">${ownerName}</span>
+                        <span class="text-muted-custom fw-semibold">${_pmEscapeHtml(ownerName)}</span>
                     </div>
                     
-                    <button class="btn-play-circle position-absolute" style="bottom: 24px; right: 24px;" onclick="event.stopPropagation(); if(window.playPlaylist) { window.playPlaylist('${topItem.id}', event, '${topItem.title.replace(/'/g, "\\'")}'); }">
+                    <button type="button" class="btn-play-circle position-absolute" style="bottom: 24px; right: 24px;" data-search-action="play-playlist" data-item-id="${_pmEscapeHtml(topItem.id)}" data-title="${_pmEscapeHtml(topItem.title)}">
                         <i class="bi bi-play-fill fs-3" style="margin-left: 3px;"></i>
                     </button>
                 </div>
             `;
         } else {
-            topHtml = `<div class="top-result-card p-4 rounded-4" style="background-color: var(--bg-card);"><h2 class="text-white">${topItem.title}</h2></div>`;
+            topHtml = `<div class="top-result-card p-4 rounded-4" style="background-color: var(--bg-card);"><h2 class="text-white">${_pmEscapeHtml(topItem.title)}</h2></div>`;
         }
-        document.getElementById('topResultContainer').innerHTML = topHtml;
+        topContainer.innerHTML = topHtml;
     } else {
-        document.getElementById('topResultContainer').innerHTML = '';
+        topContainer.innerHTML = '';
     }
 }
 
@@ -232,37 +291,40 @@ function renderList(items, type) {
     if (items.length > 0) {
         items.forEach(item => {
             if (type === 'song') {
-                const img = item.cover_image || 'https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=100&q=80';
-                const artist = item.artist ? item.artist.display_name : 'Nghệ sĩ';
+                const fallbackCover = 'https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=100&q=80';
+                const img = _pmSafeUrl(item.cover_image, fallbackCover);
+                const artist = item.artist ? (item.artist.display_name || item.artist.username || 'Nghệ sĩ') : 'Nghệ sĩ';
+                const songUrl = `/song/?id=${encodeURIComponent(item.id)}`;
                 
                 html += `
-                    <div class="song-row d-flex align-items-center justify-content-between p-2 rounded-3" style="cursor: pointer;" onclick="window.goToPage('/song/?id=${item.id}')">
+                    <div class="song-row d-flex align-items-center justify-content-between p-2 rounded-3" style="cursor: pointer;" data-nav-url="${_pmEscapeHtml(songUrl)}">
                         <div class="d-flex align-items-center gap-3 w-100">
                             <div class="song-cover-container">
-                                <img src="${img}" alt="cover" class="w-100 h-100 rounded" style="object-fit: cover;">
+                                <img src="${_pmEscapeHtml(img)}" alt="cover" class="w-100 h-100 rounded" style="object-fit: cover;">
                                 <div class="play-icon-overlay">
                                     <i class="bi bi-play-fill"></i>
                                 </div>
                             </div>
                             <div class="flex-grow-1 text-truncate pe-3">
-                                <div class="text-white fw-semibold text-truncate" style="font-size: 1rem;">${item.title}</div>
-                                <div class="text-muted-custom text-truncate" style="font-size: 0.85rem;">${artist}</div>
+                                <div class="text-white fw-semibold text-truncate" style="font-size: 1rem;">${_pmEscapeHtml(item.title)}</div>
+                                <div class="text-muted-custom text-truncate" style="font-size: 0.85rem;">${_pmEscapeHtml(artist)}</div>
                             </div>
                         </div>
                         <div class="d-flex align-items-center gap-3">
-                            <button class="btn btn-link text-muted-custom p-0 text-decoration-none" style="font-size: 1.2rem;" onclick="event.stopPropagation(); window.addToQueue('${item.id}', '${item.title.replace(/'/g, `\\'`)}', '${artist.replace(/'/g, `\\'`)}', '${img}', null, true); window.showToast('Đã thêm &quot;' + '${item.title.replace(/'/g, `\\'`)}' + '&quot; vào danh sách chờ', 'success');" title="Thêm vào danh sách chờ">
+                            <button type="button" class="btn btn-link text-muted-custom p-0 text-decoration-none" style="font-size: 1.2rem;" data-search-action="add-queue" data-item-id="${_pmEscapeHtml(item.id)}" data-title="${_pmEscapeHtml(item.title)}" data-artist="${_pmEscapeHtml(artist)}" data-img="${_pmEscapeHtml(img)}" title="Thêm vào danh sách chờ">
                                 <i class="bi bi-plus-circle"></i>
                             </button>
                         </div>
                     </div>
                 `;
             } else if (type === 'artist') {
-                const avatar = item.avatar || (item.user && item.user.avatar) || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=200&q=80';
+                const fallbackAvatar = 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=200&q=80';
+                const avatar = _pmSafeUrl(item.avatar || (item.user && item.user.avatar), fallbackAvatar);
                 const name = item.display_name || item.username || 'Người dùng';
                 const isArtist = item.result_type === 'artist' || item.role === 'artist'; // D7: dùng result_type thay duck-typing
                 const subtitle = isArtist ? 'Nghệ sĩ' : 'Người dùng';
-                const profileLink = item.user ? `/profile/${item.user.id}` : `/profile/${item.id}`;
                 const userId = item.user ? item.user.id : item.id;
+                const profileLink = `/profile/${encodeURIComponent(userId)}`;
                 let followBtnClass = "btn-outline-light";
                 let followBtnText = "Theo dõi";
                 if (item.follow_status === 'following') {
@@ -274,59 +336,63 @@ function renderList(items, type) {
                 }
                 
                 html += `
-                    <div class="song-row d-flex align-items-center justify-content-between p-2 rounded-3" style="cursor: pointer;" onclick="window.goToPage('${profileLink}')">
+                    <div class="song-row d-flex align-items-center justify-content-between p-2 rounded-3" style="cursor: pointer;" data-nav-url="${_pmEscapeHtml(profileLink)}">
                         <div class="d-flex align-items-center gap-3 w-100">
                             <div style="width: 48px; height: 48px; flex-shrink: 0;">
-                                <img src="${avatar}" alt="Avatar" class="w-100 h-100 rounded-circle" style="object-fit: cover;">
+                                <img src="${_pmEscapeHtml(avatar)}" alt="Avatar" class="w-100 h-100 rounded-circle" style="object-fit: cover;">
                             </div>
                             <div class="flex-grow-1 text-truncate pe-3">
-                                <div class="text-white fw-semibold text-truncate" style="font-size: 1rem;">${name}</div>
-                                <div class="text-muted-custom text-truncate" style="font-size: 0.85rem;">${subtitle}</div>
+                                <div class="text-white fw-semibold text-truncate" style="font-size: 1rem;">${_pmEscapeHtml(name)}</div>
+                                <div class="text-muted-custom text-truncate" style="font-size: 0.85rem;">${_pmEscapeHtml(subtitle)}</div>
                             </div>
                         </div>
-                        <button class="btn ${followBtnClass} rounded-pill btn-sm fw-bold px-3 py-1" onclick="event.stopPropagation(); window.toggleFollowUser('${userId}', this);" style="font-size: 0.8rem; border-color: rgba(255,255,255,0.3);">
-                            ${followBtnText}
+                        <button type="button" class="btn ${followBtnClass} rounded-pill btn-sm fw-bold px-3 py-1" data-search-action="follow" data-user-id="${_pmEscapeHtml(userId)}" style="font-size: 0.8rem; border-color: rgba(255,255,255,0.3);">
+                            ${_pmEscapeHtml(followBtnText)}
                         </button>
                     </div>
                 `;
             } else if (type === 'playlist') {
-                const img = item.cover_image || 'https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=100&q=80';
-                const ownerName = item.owner ? (item.owner.display_name || item.owner.username) : 'Người dùng';
+                const fallbackCover = 'https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=100&q=80';
+                const img = _pmSafeUrl(item.cover_image, fallbackCover);
+                const ownerName = item.owner ? (item.owner.display_name || item.owner.username || 'Người dùng') : 'Người dùng';
+                const playlistUrl = `/playlist/detail/?id=${encodeURIComponent(item.id)}`;
                 html += `
-                    <div class="song-row d-flex align-items-center justify-content-between p-2 rounded-3" style="cursor: pointer;" onclick="window.goToPage('/playlist/detail/?id=${item.id}')">
+                    <div class="song-row d-flex align-items-center justify-content-between p-2 rounded-3" style="cursor: pointer;" data-nav-url="${_pmEscapeHtml(playlistUrl)}">
                         <div class="d-flex align-items-center gap-3" style="width: 45%;">
                             <div class="song-cover-container">
-                                <img src="${img}" alt="Cover" class="rounded-2" style="width: 100%; height: 100%; object-fit: cover;">
+                                <img src="${_pmEscapeHtml(img)}" alt="Cover" class="rounded-2" style="width: 100%; height: 100%; object-fit: cover;">
                             </div>
                             <div>
-                                <div class="text-white fw-semibold text-truncate" style="font-size: 1rem;">${item.title}</div>
-                                <div class="text-muted-custom text-truncate" style="font-size: 0.85rem;">${ownerName}</div>
+                                <div class="text-white fw-semibold text-truncate" style="font-size: 1rem;">${_pmEscapeHtml(item.title)}</div>
+                                <div class="text-muted-custom text-truncate" style="font-size: 0.85rem;">${_pmEscapeHtml(ownerName)}</div>
                             </div>
                         </div>
                         <div class="d-flex align-items-center gap-3">
                             <div class="text-muted-custom hide-md" style="font-size: 0.9rem;">Playlist</div>
-                            <button class="btn btn-link text-white p-0 text-decoration-none" style="font-size: 1.5rem;" onclick="event.stopPropagation(); if(window.playPlaylist) { window.playPlaylist('${item.id}', event, '${item.title.replace(/'/g, "\\'")}'); }">
+                            <button type="button" class="btn btn-link text-white p-0 text-decoration-none" style="font-size: 1.5rem;" data-search-action="play-playlist" data-item-id="${_pmEscapeHtml(item.id)}" data-title="${_pmEscapeHtml(item.title)}">
                                 <i class="bi bi-play-circle"></i>
                             </button>
                         </div>
                     </div>
                 `;
             } else if (type === 'album') {
-                const img = item.cover_image || 'https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=100&q=80';
-                const artistName = item.artist ? (item.artist.display_name || item.artist.username) : 'Nghệ sĩ';
+                const fallbackCover = 'https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=100&q=80';
+                const img = _pmSafeUrl(item.cover_image, fallbackCover);
+                const artistName = item.artist ? (item.artist.display_name || item.artist.username || 'Nghệ sĩ') : 'Nghệ sĩ';
+                const albumUrl = `/album/detail/?id=${encodeURIComponent(item.id)}`;
                 html += `
-                    <div class="song-row d-flex align-items-center justify-content-between p-2 rounded-3" style="cursor: pointer;" onclick="window.goToPage('/album/detail/?id=${item.id}')">
+                    <div class="song-row d-flex align-items-center justify-content-between p-2 rounded-3" style="cursor: pointer;" data-nav-url="${_pmEscapeHtml(albumUrl)}">
                         <div class="d-flex align-items-center gap-3 w-100">
                             <div style="width: 48px; height: 48px; flex-shrink: 0;">
-                                <img src="${img}" alt="cover" class="w-100 h-100 rounded" style="object-fit: cover;">
+                                <img src="${_pmEscapeHtml(img)}" alt="cover" class="w-100 h-100 rounded" style="object-fit: cover;">
                             </div>
                             <div class="flex-grow-1 text-truncate pe-3">
-                                <div class="text-white fw-semibold text-truncate" style="font-size: 1rem;">${item.title}</div>
-                                <div class="text-muted-custom text-truncate" style="font-size: 0.85rem;">Album • ${artistName}</div>
+                                <div class="text-white fw-semibold text-truncate" style="font-size: 1rem;">${_pmEscapeHtml(item.title)}</div>
+                                <div class="text-muted-custom text-truncate" style="font-size: 0.85rem;">Album • ${_pmEscapeHtml(artistName)}</div>
                             </div>
                         </div>
                         <div class="d-flex align-items-center gap-3">
-                            <button class="btn btn-link text-white p-0 text-decoration-none" style="font-size: 1.5rem;" onclick="event.stopPropagation(); if(window.playAlbum) { window.playAlbum('${item.id}', '${item.title.replace(/'/g, "\\'")}'); }">
+                            <button type="button" class="btn btn-link text-white p-0 text-decoration-none" style="font-size: 1.5rem;" data-search-action="play-album" data-item-id="${_pmEscapeHtml(item.id)}" data-title="${_pmEscapeHtml(item.title)}">
                                 <i class="bi bi-play-circle"></i>
                             </button>
                         </div>
@@ -338,5 +404,9 @@ function renderList(items, type) {
         html = '<div class="text-muted-custom">Không có kết quả nào khớp.</div>';
     }
     
-    document.getElementById('songsListContainer').innerHTML = html;
+    const songsContainer = document.getElementById('songsListContainer');
+    if (songsContainer) {
+        _bindSearchResultContainer(songsContainer);
+        songsContainer.innerHTML = html;
+    }
 }

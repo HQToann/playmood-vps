@@ -54,14 +54,25 @@ function renderFeelingList(filter = '') {
         return;
     }
 
+    const esc = window.escapeHtml || (v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
     list.innerHTML = filtered.map(f => `
         <div class="feeling-item d-flex align-items-center gap-3 px-3 py-2 rounded-3"
              style="cursor:pointer; transition: background 0.15s;"
-             onclick="selectFeeling('${f.emoji}', '${f.label}')">
-            <span style="font-size: 1.8rem; line-height:1;">${f.emoji}</span>
-            <span class="text-white" style="font-size:0.95rem;">đang <strong>${f.label}</strong></span>
+             data-emoji="${esc(f.emoji)}" data-label="${esc(f.label)}">
+            <span style="font-size: 1.8rem; line-height:1;">${esc(f.emoji)}</span>
+            <span class="text-white" style="font-size:0.95rem;">đang <strong>${esc(f.label)}</strong></span>
         </div>
     `).join('');
+
+    if (!list.dataset.pmFeelingListBound) {
+        list.dataset.pmFeelingListBound = '1';
+        list.addEventListener('click', (e) => {
+            const item = e.target.closest('.feeling-item[data-emoji]');
+            if (item && window.selectFeeling) {
+                window.selectFeeling(item.dataset.emoji || '', item.dataset.label || '');
+            }
+        });
+    }
 
     // Hover effects
     list.querySelectorAll('.feeling-item').forEach(el => {
@@ -129,7 +140,8 @@ window.openFeelingModal = function() {
 // Khởi tạo khi DOM sẵn sàng
 document.addEventListener('DOMContentLoaded', () => {
     const feelingModalEl = document.getElementById('postFeelingModal');
-    if (feelingModalEl) {
+    if (feelingModalEl && !feelingModalEl.dataset.pmFeelingBound) {
+        feelingModalEl.dataset.pmFeelingBound = '1';
         feelingModalEl.addEventListener('shown.bs.modal', () => {
             renderFeelingList();
             const inp = document.getElementById('feelingSearchInput');
@@ -150,7 +162,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Nút xóa cảm xúc trong createPostModal
     const removeFeelingBtn = document.getElementById('removeFeelingBtn');
-    if (removeFeelingBtn) {
+    if (removeFeelingBtn && !removeFeelingBtn.dataset.pmFeelingBound) {
+        removeFeelingBtn.dataset.pmFeelingBound = '1';
         removeFeelingBtn.addEventListener('click', () => {
             window.currentFeeling = null;
             const badge = document.getElementById('postFeelingBadge');
@@ -163,7 +176,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Reset feeling khi createPostModal đóng
     const createModalEl = document.getElementById('createPostModal');
-    if (createModalEl) {
+    if (createModalEl && !createModalEl.dataset.pmFeelingBound) {
+        createModalEl.dataset.pmFeelingBound = '1';
         createModalEl.addEventListener('hidden.bs.modal', () => {
             // Không clear nếu feeling modal đang mở (bootstrap chưa đóng createPostModal xong)
             const feelingModal = document.getElementById('postFeelingModal');
