@@ -123,7 +123,7 @@ services:
       - /srv/playmood-data/postgres:/var/lib/postgresql/data
       - $COMPOSE_DIR/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      test: ["CMD-SHELL", "su -s /bin/sh postgres -c 'pg_isready -U postgres'"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -154,7 +154,7 @@ docker compose -f "$COMPOSE_DIR/docker-compose.yml" --env-file "$COMPOSE_DIR/.en
 
 log "[$ROLE] Đợi PostgreSQL sẵn sàng"
 for i in $(seq 1 30); do
-  docker exec playmood-postgres pg_isready -U postgres >/dev/null 2>&1 && break
+  docker exec -u postgres playmood-postgres pg_isready -U postgres >/dev/null 2>&1 && break
   sleep 2
   [[ $i -eq 30 ]] && die "PostgreSQL không lên. Xem: docker logs playmood-postgres"
 done

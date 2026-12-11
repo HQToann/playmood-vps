@@ -51,7 +51,7 @@ EOF
 chmod 600 "$MON_DIR/.env"
 
 log "[monitoring] Khởi động Prometheus, Blackbox Exporter, Loki và Grafana"
-docker compose -f "$MON_DIR/docker-compose.yml" --env-file "$MON_DIR/.env" up -d
+docker compose -f "$MON_DIR/docker-compose.yml" --env-file "$MON_DIR/.env" up -d --force-recreate
 
 EXT_IFACE="$(detect_ext_iface "$MONITORING_IP")"
 [[ -n "$EXT_IFACE" ]] || die "Không xác định được card mạng ngoài cho $MONITORING_IP"
