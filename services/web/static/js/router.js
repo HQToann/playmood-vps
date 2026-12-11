@@ -34,6 +34,7 @@
     var _prefetchTimer = null;
 
     var _navSeq = 0;
+    window.__pmActiveNavSeq = 0;
     var _navController = null;
 
     // ─── Global Event Cleanup (SPA Fix) ─────────────────────────────────────────
@@ -184,10 +185,11 @@
                 s.textContent =
                     "(function(){\n" +
                     "var _oldExec = window.__pmExecutingPageScript;\n" +
+                    "var _myNavSeq = " + Number(navSeq) + ";\n" +
                     "window.__pmExecutingPageScript = true;\n" +
                     "var _AEL=document.addEventListener;\n" +
                     "document.addEventListener=function(ev,fn,opts){\n" +
-                    "  if(ev==='DOMContentLoaded'){setTimeout(fn,0);return;}\n" +
+                    "  if(ev==='DOMContentLoaded'){setTimeout(function(){if(window.__pmActiveNavSeq===_myNavSeq)fn();},0);return;}\n" +
                     "  return _AEL.call(document,ev,fn,opts);\n" +
                     "};\n" +
                     "try{" + code + "\n}finally{document.addEventListener=_AEL; window.__pmExecutingPageScript = _oldExec;}\n" +
@@ -219,15 +221,17 @@
 
     function runInlineScript(code, navSeq) {
         if (navSeq !== undefined && navSeq !== _navSeq) return;
+        var seqVal = (navSeq !== undefined) ? Number(navSeq) : _navSeq;
         var s = document.createElement("script");
         s.setAttribute("data-pm-page-script", "1");
         s.textContent =
             "(function(){\n" +
             "var _oldExec = window.__pmExecutingPageScript;\n" +
+            "var _myNavSeq = " + seqVal + ";\n" +
             "window.__pmExecutingPageScript = true;\n" +
             "var _AEL=document.addEventListener;\n" +
             "document.addEventListener=function(ev,fn,opts){\n" +
-            "  if(ev==='DOMContentLoaded'){setTimeout(fn,0);return;}\n" +
+            "  if(ev==='DOMContentLoaded'){setTimeout(function(){if(window.__pmActiveNavSeq===_myNavSeq)fn();},0);return;}\n" +
             "  return _AEL.call(document,ev,fn,opts);\n" +
             "};\n" +
             "try{" + code + "\n}finally{document.addEventListener=_AEL; window.__pmExecutingPageScript = _oldExec;}\n" +
@@ -249,13 +253,20 @@
             if (!cleanName || existingNames[cleanName]) return;
             existingNames[cleanName] = true;
 
+            var fullHref;
+            try { fullHref = new URL(href, window.location.origin).href; } catch (e) { fullHref = href; }
+
             var clone = lk.cloneNode();
             clone.setAttribute("data-pm-page-css", "1");
-            var p = withTimeout(new Promise(function (resolve) {
-                clone.onload = resolve;
-                clone.onerror = resolve;
-            }), CSS_LOAD_TIMEOUT_MS, null);
-            cssPromises.push(p);
+
+            // Chỉ đợi CSS nội bộ (same-origin); CSS CDN ngoài (vd Google Fonts) nạp bất đồng bộ không chặn chuyển trang
+            if (!isExternal(fullHref)) {
+                var p = withTimeout(new Promise(function (resolve) {
+                    clone.onload = resolve;
+                    clone.onerror = resolve;
+                }), CSS_LOAD_TIMEOUT_MS, null);
+                cssPromises.push(p);
+            }
             document.head.appendChild(clone);
         });
 
@@ -391,8 +402,18 @@
             try { _navController.abort(); } catch (e) {}
         }
         var mySeq = ++_navSeq;
+        window.__pmActiveNavSeq = mySeq;
         _navController = typeof AbortController !== "undefined" ? new AbortController() : null;
         var signal = _navController ? _navController.signal : undefined;
+
+        if (window.__pmChatMainSocket) {
+            try { window.__pmChatMainSocket.close(1000, "navigate"); } catch (e) {}
+            window.__pmChatMainSocket = null;
+        }
+        if (window.feedSocket && String(url).indexOf("/feed/") === -1 && String(url).indexOf("/profile/") === -1) {
+            try { window.feedSocket.close(1000, "navigate"); } catch (e) {}
+            window.feedSocket = null;
+        }
 
         showLoader();
         cleanupBootstrap();

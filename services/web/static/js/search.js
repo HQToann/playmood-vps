@@ -25,33 +25,37 @@ var globalSearchData = { songs: [], artists: [], playlists: [], albums: [], user
 var currentFilter = 'all';
 
 async function performSearch(query) {
+    const loadingEl = document.getElementById('loadingIndicator');
+    const resultsAreaEl = document.getElementById('searchResultsArea');
+    const noResultsEl = document.getElementById('noResults');
     try {
         const res = await fetch(`/api/v1/search/?q=${encodeURIComponent(query)}&limit=10`);
         const data = await res.json();
-        
-        document.getElementById('loadingIndicator').style.display = 'none';
-        
+
+        if (!loadingEl || !document.body.contains(loadingEl)) return;
+        loadingEl.style.display = 'none';
+
         if (data.success && data.data) {
             const songs = data.data.songs || [];
             const artists = data.data.artists || [];
             const playlists = data.data.playlists || [];
             const users = data.data.users || [];
             const albums = data.data.albums || [];
-            
+
             if (songs.length > 0 || artists.length > 0 || playlists.length > 0 || users.length > 0 || albums.length > 0) {
                 globalSearchData = { songs, artists, playlists, albums, users };
                 applyFilter('all');
-                document.getElementById('searchResultsArea').style.display = 'block';
+                if (resultsAreaEl) resultsAreaEl.style.display = 'block';
             } else {
-                document.getElementById('noResults').style.display = 'block';
+                if (noResultsEl) noResultsEl.style.display = 'block';
             }
         } else {
-            document.getElementById('noResults').style.display = 'block';
+            if (noResultsEl) noResultsEl.style.display = 'block';
         }
     } catch (err) {
         console.error('Search API error:', err);
-        document.getElementById('loadingIndicator').style.display = 'none';
-        document.getElementById('noResults').style.display = 'block';
+        if (loadingEl && document.body.contains(loadingEl)) loadingEl.style.display = 'none';
+        if (noResultsEl && document.body.contains(noResultsEl)) noResultsEl.style.display = 'block';
     }
 }
 

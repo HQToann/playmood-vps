@@ -339,6 +339,7 @@
                 chatMainSocket = new WebSocket(chatMainWsUrl);
                 chatMainSocket.onmessage = mainHandlers.onmessage;
             }
+            window.__pmChatMainSocket = chatMainSocket;
 
             const input = document.getElementById('chatMainInput');
             const btn = document.getElementById('chatMainSendBtn');

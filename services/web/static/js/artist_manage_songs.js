@@ -3,18 +3,19 @@
             const userId = window.CURRENT_USER_ID;
             const songsContainer = document.getElementById('songsListContainer');
             
-            // Setup modals if they exist
-            const editSongModalElem = document.getElementById('editSongModal');
-            const editSongModal = editSongModalElem ? new bootstrap.Modal(editSongModalElem) : null;
-            
-            const appealModalElem = document.getElementById('appealSongModal');
-            const appealModal = appealModalElem ? new bootstrap.Modal(appealModalElem) : null;
-
-            
+            // Setup modals safely (hỗ trợ cả trường hợp Bootstrap CDN nạp chậm)
+            const getEditSongModal = () => {
+                const el = document.getElementById('editSongModal');
+                return (el && typeof bootstrap !== 'undefined') ? bootstrap.Modal.getOrCreateInstance(el) : null;
+            };
+            const getAppealModal = () => {
+                const el = document.getElementById('appealSongModal');
+                return (el && typeof bootstrap !== 'undefined') ? bootstrap.Modal.getOrCreateInstance(el) : null;
+            };
 
             function showToast(msg, isSuccess = true) {
                 const toastElem = document.getElementById('systemToast');
-                if(!toastElem) return;
+                if(!toastElem || typeof bootstrap === 'undefined') return;
                 const msgElem = document.getElementById('toastMessage');
                 msgElem.textContent = msg;
                 toastElem.className = `toast align-items-center border-0 text-white bg-${isSuccess ? 'success' : 'danger'}`;
@@ -351,7 +352,8 @@
                         });
                         const data = await res.json();
                         if (data.success) {
-                            if (appealModal) appealModal.hide();
+                            const am = getAppealModal();
+                            if (am) am.hide();
                             loadSongs(true);
                             showToast('Gửi khiếu nại thành công! Vui lòng chờ admin xử lý.');
                         } else {
@@ -389,7 +391,8 @@
                             lyrics === originalEditValues.lyrics && 
                             allow_download === originalEditValues.allow_download) {
                             showToast('Không có thay đổi nào để lưu', false);
-                            if (editSongModal) editSongModal.hide();
+                            const em = getEditSongModal();
+                            if (em) em.hide();
                             return;
                         }
 
@@ -415,7 +418,8 @@
                         
                         const data = await res.json();
                         if (data.success) {
-                            if (editSongModal) editSongModal.hide();
+                            const em = getEditSongModal();
+                            if (em) em.hide();
                             loadSongs(true);
                             showToast('Đã lưu thay đổi thành công!');
                         } else {

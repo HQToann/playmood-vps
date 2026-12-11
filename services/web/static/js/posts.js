@@ -974,8 +974,8 @@ document.addEventListener('DOMContentLoaded', () => {
     let sharePostId = null;
 
     if (sharePostModal) {
-        // 1. Khởi tạo Bootstrap Modal
-        const bsShareModal = new bootstrap.Modal(sharePostModal);
+        // 1. Khởi tạo Bootstrap Modal an toàn (nếu Bootstrap CDN đã tải)
+        const getShareModal = () => (typeof bootstrap !== 'undefined' ? bootstrap.Modal.getOrCreateInstance(sharePostModal) : null);
 
         // 2. Lắng nghe nút 'Chia sẻ' trên từng bài viết (event delegation trên feedContainer)
         document.body.addEventListener('click', async (e) => {
@@ -992,7 +992,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 // Load danh sách bạn bè / cuộc trò chuyện
                 const friendListContainer = document.getElementById('shareFriendList');
                 friendListContainer.innerHTML = '<div class="text-center p-3"><div class="spinner-border text-secondary" role="status"></div></div>';
-                bsShareModal.show();
+                const bsShareModal = getShareModal();
+                if (bsShareModal) bsShareModal.show();
 
                 try {
                     const res = await fetch('/api/v1/chat/conversations/');
@@ -1087,7 +1088,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
                     const data = await res.json();
                     if (data.success) {
-                        bsShareModal.hide();
+                        const bsShareModal = getShareModal();
+                        if (bsShareModal) bsShareModal.hide();
                         if (window.showToast) {
                             window.showToast('Đã gửi bài viết thành công!', true);
                         } else {

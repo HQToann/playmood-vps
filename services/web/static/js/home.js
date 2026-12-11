@@ -48,6 +48,7 @@ document.addEventListener('DOMContentLoaded', function() {
         .then(data => {
             if (data.success && data.data && data.data.items) {
                 const container = document.getElementById('trending-songs-container');
+                if (!container) return;
                 container.innerHTML = '';
                 
                 if(data.data.items.length === 0) {

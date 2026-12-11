@@ -62,40 +62,46 @@ document.addEventListener('DOMContentLoaded', function() {
     (async function() {
         var container = document.getElementById('forYouContainer');
         var sourceEl = document.getElementById('forYouSource');
+        if (!container) return;
         try {
             var res = await fetch('/api/v1/recommendations/for-you/?page_size=5');
             var data = await res.json();
+            if (!document.body.contains(container)) return;
             if (data.success && data.data && data.data.items && data.data.items.length > 0) {
                 container.innerHTML = data.data.items.slice(0, 5).map(function(item) {
                     return renderSongCard(item.song || item);
                 }).join('');
-                if (data.data.source === 'trending') {
-                    sourceEl.textContent = 'Thinh hanh';
-                } else {
-                    sourceEl.textContent = '';
+                if (sourceEl) {
+                    sourceEl.textContent = (data.data.source === 'trending') ? 'Thinh hanh' : '';
                 }
             } else {
                 container.innerHTML = renderError('Chua co goi y nao. Hay nghe mot so bai hat de bat dau!');
             }
         } catch(e) {
             console.error(e);
-            container.innerHTML = renderError('Khong the tai goi y.');
+            if (document.body.contains(container)) {
+                container.innerHTML = renderError('Khong the tai goi y.');
+            }
         }
     })();
 
     // -- 2. MỚI PHÁT HÀNH
     (async function() {
         var container = document.getElementById('newReleasesContainer');
+        if (!container) return;
         try {
             var res = await fetch('/api/v1/music/songs/?ordering=-created_at&page_size=5');
             var data = await res.json();
+            if (!document.body.contains(container)) return;
             if (data.success && data.data && data.data.items && data.data.items.length > 0) {
                 container.innerHTML = data.data.items.slice(0, 5).map(renderSongCard).join('');
             } else {
                 container.innerHTML = renderError('Chua co bai hat nao.');
             }
         } catch(e) {
-            container.innerHTML = renderError('Khong the tai du lieu.');
+            if (document.body.contains(container)) {
+                container.innerHTML = renderError('Khong the tai du lieu.');
+            }
         }
     })();
 
@@ -104,11 +110,13 @@ document.addEventListener('DOMContentLoaded', function() {
         var container = document.getElementById('genreGrid');
         var prevBtn = document.getElementById('genrePrevBtn');
         var nextBtn = document.getElementById('genreNextBtn');
+        if (!container) return;
         var allGenres = [];
         var currentPage = 1;
         var pageSize = 4; // Hiển thị 4 mục mỗi trang (1 hàng) để test phân trang
 
         function renderGenres(page) {
+            if (!container || !document.body.contains(container)) return;
             if (allGenres.length === 0) {
                 container.innerHTML = '<div class="text-center text-muted py-4 w-100">Chưa có dữ liệu thể loại.</div>';
                 if (prevBtn) prevBtn.disabled = true;
@@ -162,64 +170,80 @@ document.addEventListener('DOMContentLoaded', function() {
     // -- TOP PLAYLIST NỔI BẬT
     (async function() {
         var container = document.getElementById('topPlaylistsContainer');
+        if (!container) return;
         try {
             var res = await fetch('/api/v1/playlists/?scope=public&limit=5');
             var data = await res.json();
+            if (!document.body.contains(container)) return;
             if (data.success && data.data && data.data.items && data.data.items.length > 0) {
                 container.innerHTML = data.data.items.slice(0, 5).map(renderPlaylistCard).join('');
             } else {
                 container.innerHTML = renderError('Chua co playlist noi bat nao.');
             }
         } catch(e) {
-            container.innerHTML = renderError('Khong the tai playlist noi bat.');
+            if (document.body.contains(container)) {
+                container.innerHTML = renderError('Khong the tai playlist noi bat.');
+            }
         }
     })();
 
     // -- 4. PLAYLIST GỢI Ý (PHÙ HỢP DÀNH CHO BẠN)
     (async function() {
         var container = document.getElementById('playlistsContainer');
+        if (!container) return;
         try {
             var res = await fetch('/api/v1/recommendations/playlists/?limit=5');
             var data = await res.json();
+            if (!document.body.contains(container)) return;
             if (data.success && data.data && data.data.items && data.data.items.length > 0) {
                 container.innerHTML = data.data.items.slice(0, 5).map(renderPlaylistCard).join('');
             } else {
                 container.innerHTML = renderError('Chua co playlist nao. Hay tao playlist cua ban!');
             }
         } catch(e) {
-            container.innerHTML = renderError('Khong the tai playlist.');
+            if (document.body.contains(container)) {
+                container.innerHTML = renderError('Khong the tai playlist.');
+            }
         }
     })();
 
     // -- 5. NGHỆ SĨ NỔI BẬT
     (async function() {
         var container = document.getElementById('featuredArtistsContainer');
+        if (!container) return;
         try {
             var res = await fetch('/api/v1/recommendations/artists/?limit=5');
             var data = await res.json();
+            if (!document.body.contains(container)) return;
             if (data.success && data.data && data.data.items && data.data.items.length > 0) {
                 container.innerHTML = data.data.items.slice(0, 5).map(renderArtistCard).join('');
             } else {
                 container.innerHTML = renderError('Chua co nghe si nao de goi y.');
             }
         } catch(e) {
-            container.innerHTML = renderError('Khong the tai danh sach nghe si.');
+            if (document.body.contains(container)) {
+                container.innerHTML = renderError('Khong the tai danh sach nghe si.');
+            }
         }
     })();
 
     // -- 6. THỊNH HÀNH
     (async function() {
         var container = document.getElementById('trendingContainer');
+        if (!container) return;
         try {
             var res = await fetch('/api/v1/music/songs/trending/?page_size=5');
             var data = await res.json();
+            if (!document.body.contains(container)) return;
             if (data.success && data.data && data.data.items && data.data.items.length > 0) {
                 container.innerHTML = data.data.items.slice(0, 5).map(renderSongCard).join('');
             } else {
                 container.innerHTML = renderError('Chua co bai hat thinh hanh nao.');
             }
         } catch(e) {
-            container.innerHTML = renderError('Khong the tai bai hat thinh hanh.');
+            if (document.body.contains(container)) {
+                container.innerHTML = renderError('Khong the tai bai hat thinh hanh.');
+            }
         }
     })();
 
