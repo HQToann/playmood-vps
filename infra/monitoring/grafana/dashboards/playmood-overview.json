@@ -88,7 +88,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "{job=~\"docker|k3s-pods|pg-backup\"} |~ \"(?i)(error|exception|critical|fatal)\""
+          "expr": "{job=~\"docker|k3s-pods|pg-backup\"} != \"query_hash=\" != \"endpoint=queryData\" != \"level=info\" |~ \"(?i)(error|exception|critical|fatal)\""
         }
       ]
     }
