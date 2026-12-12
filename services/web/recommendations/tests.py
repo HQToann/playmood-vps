@@ -293,3 +293,59 @@ class P2PerformanceAndSafetyTests(TestCase):
             res_only_csv = get_recommendations_for_user(self.viewer, page=1, page_size=10)
         self.assertEqual(res_only_csv['source'], 'trending')
         self.assertGreaterEqual(len(res_only_csv['items']), 1)
+
+
+class RelistenFallbackRecommendationTests(TestCase):
+
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+        self.artist1 = make_user('rl_artist1', role='artist')
+        self.artist2 = make_user('rl_artist2', role='artist')
+        self.artist3 = make_user('rl_artist3', role='artist')
+        self.viewer = make_user('rl_viewer')
+
+        self.pop = Genre.objects.create(name='PopRelisten')
+        self.rock = Genre.objects.create(name='RockRelisten')
+
+        self.song_pop_fav = make_song('Pop Fav', self.artist1, genre=self.pop, play_count=30)
+        self.song_pop_casual = make_song('Pop Casual', self.artist1, genre=self.pop, play_count=10)
+        self.song_rock_low = make_song('Rock Low', self.artist2, genre=self.rock, play_count=50)
+        self.song_blocked_artist = make_song('Blocked Artist Song', self.artist3, genre=self.pop, play_count=90)
+
+    def tearDown(self):
+        from django.core.cache import cache
+        cache.clear()
+
+    @patch('recommendations.selectors.get_cached_recommendations', return_value=None)
+    def test_relisten_recommends_personalized_songs_when_all_listened(self, _mock_redis_recs):
+        from accounts.models import BlockList
+        from music.models import ListenHistory
+
+        # User đã tương tác với toàn bộ bài hát trong hệ thống
+        ListenHistory.objects.create(user=self.viewer, song=self.song_pop_fav)
+        Like.objects.create(user=self.viewer, song=self.song_pop_fav)
+        Rating.objects.create(user=self.viewer, song=self.song_pop_fav, score=5)
+
+        ListenHistory.objects.create(user=self.viewer, song=self.song_pop_casual)
+        ListenHistory.objects.create(user=self.viewer, song=self.song_rock_low)
+        Rating.objects.create(user=self.viewer, song=self.song_rock_low, score=1)
+        ListenHistory.objects.create(user=self.viewer, song=self.song_blocked_artist)
+
+        # Chặn 2 chiều với artist3 và dismiss song_pop_casual
+        BlockList.objects.create(blocker=self.artist3, blocked=self.viewer)
+        dismiss_recommendation(self.viewer, self.song_pop_casual.id)
+
+        res = get_recommendations_for_user(self.viewer, page=1, page_size=10)
+        self.assertEqual(res['source'], 'relisten_hybrid')
+        returned_ids = [item['id'] for item in res['items']]
+
+        self.assertEqual(returned_ids, [str(self.song_pop_fav.id)])
+        self.assertTrue(res['items'][0]['is_liked'])
+        self.assertEqual(res['items'][0]['my_rating'], 5)
+
+        # Khi có bài mới được đăng, phải ưu tiên quay lại gợi ý bài mới ngay
+        new_song = make_song('Brand New Pop', self.artist1, genre=self.pop, play_count=0)
+        res_new = get_recommendations_for_user(self.viewer, page=1, page_size=10)
+        self.assertEqual(res_new['source'], 'hybrid')
+        self.assertEqual([item['id'] for item in res_new['items']], [str(new_song.id)])
